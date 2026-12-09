@@ -752,6 +752,7 @@ display: block;
 width: 100%;
 height: 100%;
 object-fit: cover;
+object-position: center center;
 }
 .memory-card-media audio {
 width: calc(100% - 24px);
@@ -1223,12 +1224,25 @@ grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
 place-items: safe center; padding: 8px;
 overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch;
 }
-.photo-viewer-image { display: block; grid-area: 1 / 1; flex: 0 0 auto; max-width: none; max-height: none; width: auto; height: auto; object-fit: contain; margin: 0; transform-origin: center center; user-select: none; -webkit-user-drag: none; touch-action: pan-x pan-y; }
+.photo-viewer-image-frame {
+position: relative; grid-area: 1 / 1; flex: 0 0 auto; max-width: none; max-height: none;
+}
+.photo-viewer-image-frame[hidden] { display: none !important; }
+.photo-viewer-image {
+position: absolute; top: 50%; left: 50%; display: block; max-width: none; max-height: none;
+width: auto; height: auto; object-fit: contain; margin: 0; transform-origin: center center;
+user-select: none; -webkit-user-drag: none; touch-action: pan-x pan-y;
+}
 .photo-viewer-loading {
-grid-area: 1 / 1;
-z-index: 2;
+grid-area: 1 / 1; place-self: center; z-index: 2;
 border-color: rgb(248 244 238 / 28%);
 border-top-color: #f8f4ee;
+}
+.photo-viewer-loading-message {
+grid-area: 1 / 1; align-self: end; justify-self: center; z-index: 2;
+max-width: min(90%, 420px); margin: 0 14px 28px; padding: 10px 16px;
+border-radius: 10px; color: #f8f4ee; background: rgb(48 43 39 / 92%);
+font-size: 14px; line-height: 1.45; text-align: center;
 }
 .photo-viewer-status {
 grid-area: 1 / 1;
@@ -1245,6 +1259,7 @@ text-align: center;
 }
 .photo-viewer-image[hidden],
 .photo-viewer-loading[hidden],
+.photo-viewer-loading-message[hidden],
 .photo-viewer-status[hidden] {
 display: none !important;
 }
@@ -1255,6 +1270,7 @@ display: none !important;
 .photo-viewer-controls { width: 100%; justify-content: flex-end; gap: 6px; }
 .photo-viewer-button { min-width: 36px; height: 36px; }
 .photo-viewer-reset { font-size: 12px; }
+.photo-viewer-loading-message { font-size: 13px; }
 .photo-viewer-help { font-size: 11px; }
 }
 /* Rediseño: administración de carpetas integrada en "Ver recuerdos" */
@@ -1420,7 +1436,8 @@ border-color: #adb3aa;
 }
 /* En modo edición, el resto de la aplicación queda desenfocado y bloqueado.
 La sección de edición se eleva sobre la capa y mantiene activos sus controles.  */
-body.is-editing-memory::before {
+body.is-editing-memory::before,
+body.is-uploading-memory::before {
 content: "";
 position: fixed;
 inset: 0;
@@ -1926,4 +1943,27 @@ min-height: 84px;
     animation: none;
     transition: none;
   }
+}
+
+
+/* Estado de carga: bloquear interacciones y mantener visible el progreso. */
+body.is-uploading-memory::before {
+  z-index: 90;
+  background: rgb(34 29 25 / 34%);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  pointer-events: auto;
+}
+#upload-progress-area.is-active-upload {
+  position: relative;
+  z-index: 91;
+}
+.upload-friendly-message {
+  min-height: 1.4em;
+  margin: 2px 0 0;
+  color: var(--color-primary);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
 }

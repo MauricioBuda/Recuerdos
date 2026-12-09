@@ -134,6 +134,7 @@ const elements = {
   uploadProgressPercent: $("#upload-progress-percent"),
   uploadProgressFill: $("#upload-progress-fill"),
   uploadProgress: $("#upload-progress"),
+  uploadFriendlyMessage: $("#upload-friendly-message"),
 
 
 
@@ -175,13 +176,19 @@ const elements = {
 
   photoViewerImage: $("#photo-viewer-image"),
 
+  photoViewerImageFrame: $("#photo-viewer-image-frame"),
+
   photoViewerCaption: $("#photo-viewer-caption"),
 
   photoViewerStage: $("#photo-viewer-stage"),
 
   photoViewerLoading: $("#photo-viewer-loading"),
 
+  photoViewerLoadingMessage: $("#photo-viewer-loading-message"),
+
   photoViewerStatus: $("#photo-viewer-status"),
+
+  photoRotateButton: $("#photo-rotate"),
 
   photoZoomOut: $("#photo-zoom-out"),
 
@@ -232,6 +239,8 @@ const state = {
   pendingDeleteId: null,
 
   isEditing: false,
+
+  isSavingMemory: false,
 
   nextId: 1,
 
@@ -623,6 +632,128 @@ elements.uploadSectionToggle?.addEventListener("click", () => {
   if (isExpanded && (state.isEditing || elements.saveButton?.disabled || isRecording)) return;
   setUploadSectionExpanded(!isExpanded);
 });
+
+let uploadFriendlyMessageTimer = null;
+let uploadInteractionSnapshot = null;
+
+function startUploadFriendlyMessages() {
+  stopUploadFriendlyMessages();
+
+  const messages = [
+    "Inmortalizando recuerdos ♥",
+    "Paciencia, estos recuerdos estaban pesados",
+    "Ya casi ♥",
+  ];
+
+  if (!elements.uploadFriendlyMessage) return;
+
+  let messageIndex = 0;
+  elements.uploadFriendlyMessage.textContent = messages[messageIndex];
+
+  uploadFriendlyMessageTimer = window.setInterval(() => {
+    messageIndex += 1;
+    if (messageIndex < messages.length) {
+      elements.uploadFriendlyMessage.textContent = messages[messageIndex];
+    }
+
+    if (messageIndex >= messages.length - 1) {
+      window.clearInterval(uploadFriendlyMessageTimer);
+      uploadFriendlyMessageTimer = null;
+    }
+  }, 10000);
+}
+
+function stopUploadFriendlyMessages() {
+  if (uploadFriendlyMessageTimer !== null) {
+    window.clearInterval(uploadFriendlyMessageTimer);
+    uploadFriendlyMessageTimer = null;
+  }
+}
+
+function setUploadInteractionLock(active) {
+  if (active) {
+    if (uploadInteractionSnapshot) return;
+
+    const controls = Array.from(
+      document.querySelectorAll("button, input, select, textarea"),
+      (element) => ({ element, disabled: element.disabled }),
+    );
+
+    const inertTargets = Array.from(
+      document.querySelectorAll(
+        ".site-header, .main-navigation, #recuerdos, #upload-section-toggle, " +
+        "#memory-form fieldset, #memory-form .form-actions, .site-footer, " +
+        "#delete-confirmation-dialog, #photo-viewer-dialog, #video-viewer-dialog",
+      ),
+      (element) => ({ element, inert: element.inert }),
+    );
+
+    uploadInteractionSnapshot = { controls, inertTargets };
+
+    controls.forEach(({ element }) => {
+      element.disabled = true;
+    });
+
+    inertTargets.forEach(({ element }) => {
+      element.inert = true;
+    });
+
+    document.body.classList.add("is-uploading-memory");
+    elements.uploadProgressArea?.classList.add("is-active-upload");
+    return;
+  }
+
+  if (!uploadInteractionSnapshot) {
+    document.body.classList.remove("is-uploading-memory");
+    elements.uploadProgressArea?.classList.remove("is-active-upload");
+    return;
+  }
+
+  uploadInteractionSnapshot.controls.forEach(({ element, disabled }) => {
+    element.disabled = disabled;
+  });
+
+  uploadInteractionSnapshot.inertTargets.forEach(({ element, inert }) => {
+    element.inert = inert;
+  });
+
+  uploadInteractionSnapshot = null;
+  document.body.classList.remove("is-uploading-memory");
+  elements.uploadProgressArea?.classList.remove("is-active-upload");
+}
+
+function scrollToUploadProgress() {
+  const content = elements.uploadSectionContent;
+
+  // Finalizar cualquier animación de apertura antes de calcular la posición.
+  // Así el desplazamiento no apunta a una altura intermedia del formulario.
+  if (content) {
+    if (uploadSectionTransitionTimer !== null) {
+      window.clearTimeout(uploadSectionTransitionTimer);
+      uploadSectionTransitionTimer = null;
+    }
+
+    content.hidden = false;
+    content.inert = false;
+    content.classList.add("is-expanded");
+    content.style.maxHeight = "none";
+    content.style.opacity = "1";
+    content.style.transform = "none";
+    content.style.overflow = "";
+  }
+
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      if (!elements.uploadProgressArea || elements.uploadProgressArea.hidden) return;
+
+      const headerHeight = $(".site-header")?.getBoundingClientRect().height || 0;
+      const progressTop = window.scrollY + elements.uploadProgressArea.getBoundingClientRect().top;
+      const targetTop = Math.max(0, progressTop - headerHeight - 18);
+
+      window.scrollTo({ top: targetTop, behavior: "smooth" });
+    });
+  });
+}
 
 function updateUploadProgress(percent, status) {
   const value = Math.round(Math.max(0, Math.min(100, Number(percent) || 0)));
@@ -2424,6 +2555,8 @@ function resetForm() {
 
   elements.cancelEditButton.hidden = true;
 
+  stopUploadFriendlyMessages();
+  elements.uploadFriendlyMessage && (elements.uploadFriendlyMessage.textContent = "Inmortalizando recuerdos ♥");
   elements.uploadProgressArea.hidden = true;
   elements.uploadProgressArea.classList.remove("has-error");
   updateUploadProgress(0);
@@ -2479,46 +2612,52 @@ async function saveMemory(event) {
 
   event.preventDefault();
 
-  await updateMemoryDateSuggestion();
-  const formData = validateMemoryForm();
+  if (state.isSavingMemory) return;
+  state.isSavingMemory = true;
 
-  if (!formData) return;
-
-  if (!state.backendReady) {
-
-    setMessage(elements.formMessage, "No hay conexión con Google Drive. El recuerdo no se guardó; reconectá y volvé a intentar.", "error");
-
-    return;
-
-  }
-
-
-
-  const { folderId, description, memoryDate, editingId } = formData;
-
-  const existing = editingId ? state.memories.find((item) => item.id === editingId) : null;
-
-  if (editingId && !existing) {
-
-    setMessage(elements.formMessage, "No encontramos el recuerdo que querés editar. Actualizá la lista e intentá de nuevo.", "error");
-
-    return;
-
-  }
-
-
-
-  elements.saveButton.disabled = true;
-
-  elements.uploadProgressArea.hidden = false;
-
-  elements.uploadProgressArea.classList.remove("has-error");
-
-  updateUploadProgress(3, "Preparando el guardado...");
-
-
+  let uploadLockActive = false;
+  let uploadStarted = false;
 
   try {
+
+    const formData = validateMemoryForm();
+
+    if (!formData) return;
+
+    if (!state.backendReady) {
+
+      setMessage(elements.formMessage, "No hay conexión con Google Drive. El recuerdo no se guardó; reconectá y volvé a intentar.", "error");
+
+      return;
+
+    }
+
+    const { folderId, description, editingId } = formData;
+
+    const existing = editingId ? state.memories.find((item) => item.id === editingId) : null;
+
+    if (editingId && !existing) {
+
+      setMessage(elements.formMessage, "No encontramos el recuerdo que querés editar. Actualizá la lista e intentá de nuevo.", "error");
+
+      return;
+
+    }
+
+    elements.uploadProgressArea.hidden = false;
+    elements.uploadProgressArea.classList.remove("has-error");
+    updateUploadProgress(3, "Preparando el guardado...");
+
+    setUploadInteractionLock(true);
+    uploadLockActive = true;
+    uploadStarted = true;
+    startUploadFriendlyMessages();
+    scrollToUploadProgress();
+
+    // La lectura de metadatos de fecha también queda dentro del estado de carga,
+    // para que el desplazamiento y el spinner aparezcan sin esperar esa tarea.
+    await updateMemoryDateSuggestion();
+    const memoryDate = elements.memoryDate.value;
 
     if (existing) {
 
@@ -2687,11 +2826,19 @@ async function saveMemory(event) {
     // Dejar visible el 100% un instante antes de cerrar el indicador.
     await new Promise((resolve) => window.setTimeout(resolve, 300));
 
+    stopUploadFriendlyMessages();
     renderFolders();
 
     refreshFolderOptions();
 
     renderMemories();
+
+    // Liberar el bloqueo antes de resetear el modo de edición. Así se restauran
+    // los estados de foco originales y resetForm puede salir correctamente de edición.
+    if (uploadLockActive) {
+      setUploadInteractionLock(false);
+      uploadLockActive = false;
+    }
 
     resetForm();
 
@@ -2705,18 +2852,25 @@ async function saveMemory(event) {
 
     console.error("Error al guardar el recuerdo en Google Drive:", error);
 
-    elements.uploadProgressArea.classList.add("has-error");
+    if (uploadStarted) {
+      elements.uploadProgressArea.classList.add("has-error");
+      if (elements.uploadFriendlyMessage) elements.uploadFriendlyMessage.textContent = "";
 
-    updateUploadProgress(
-      elements.uploadProgress?.getAttribute("aria-valuenow") || 0,
-      "No se pudo completar el guardado.",
-    );
+      updateUploadProgress(
+        elements.uploadProgress?.getAttribute("aria-valuenow") || 0,
+        "No se pudo completar el guardado.",
+      );
+    }
 
     setMessage(elements.formMessage, `No se confirmó el guardado en Google Drive. ${error.message || error}`, "error");
 
   } finally {
 
-    elements.saveButton.disabled = false;
+    stopUploadFriendlyMessages();
+
+    if (uploadLockActive) setUploadInteractionLock(false);
+
+    state.isSavingMemory = false;
 
   }
 
@@ -2884,71 +3038,119 @@ function makeElement(tag, className, text) {
 // ---------- Visor de fotos ampliadas ----------
 
 let photoZoom = 1;
+let photoRotation = 0;
+let photoViewerMessageTimer = null;
 
 const MIN_PHOTO_ZOOM = 1;
-
 const MAX_PHOTO_ZOOM = 5;
-
 const PHOTO_ZOOM_STEP = 0.25;
+const PHOTO_VIEWER_MESSAGE_INTERVAL_MS = 8000;
+const PHOTO_VIEWER_LOADING_MESSAGES = [
+  "Cargando recuerditos ♥",
+  "Lo bueno se hace esperar!",
+  "Ya casii ♥",
+];
 
+function stopPhotoViewerLoadingMessages() {
+  if (photoViewerMessageTimer !== null) {
+    window.clearInterval(photoViewerMessageTimer);
+    photoViewerMessageTimer = null;
+  }
 
+  if (elements.photoViewerLoadingMessage) {
+    elements.photoViewerLoadingMessage.hidden = true;
+  }
+}
+
+function startPhotoViewerLoadingMessages() {
+  stopPhotoViewerLoadingMessages();
+
+  const message = elements.photoViewerLoadingMessage;
+  if (!message) return;
+
+  let messageIndex = 0;
+  message.textContent = PHOTO_VIEWER_LOADING_MESSAGES[messageIndex];
+  message.hidden = false;
+
+  photoViewerMessageTimer = window.setInterval(() => {
+    messageIndex += 1;
+
+    if (messageIndex >= PHOTO_VIEWER_LOADING_MESSAGES.length) {
+      window.clearInterval(photoViewerMessageTimer);
+      photoViewerMessageTimer = null;
+      return;
+    }
+
+    message.textContent = PHOTO_VIEWER_LOADING_MESSAGES[messageIndex];
+  }, PHOTO_VIEWER_MESSAGE_INTERVAL_MS);
+}
 
 function updatePhotoZoom(nextZoom) {
-
   photoZoom = Math.min(MAX_PHOTO_ZOOM, Math.max(MIN_PHOTO_ZOOM, nextZoom));
 
   const image = elements.photoViewerImage;
-
+  const imageFrame = elements.photoViewerImageFrame;
   const stage = elements.photoViewerStage;
 
-
-
-  if (image && stage && image.naturalWidth && image.naturalHeight) {
-
+  if (image && imageFrame && stage && image.naturalWidth && image.naturalHeight) {
     const availableWidth = Math.max(1, stage.clientWidth - 24);
-
     const availableHeight = Math.max(1, stage.clientHeight - 24);
+    const isQuarterTurn = Math.abs(photoRotation % 180) === 90;
+    const displayWidth = isQuarterTurn ? image.naturalHeight : image.naturalWidth;
+    const displayHeight = isQuarterTurn ? image.naturalWidth : image.naturalHeight;
 
-    // Ajusta la foto al mayor tamaño posible dentro del área visible, sin deformarla.
-    // Se permite ampliar imágenes pequeñas para aprovechar también pantallas grandes.
-    const fitScale = Math.min(availableWidth / image.naturalWidth, availableHeight / image.naturalHeight);
+    // El marco usa las dimensiones visuales ya rotadas. La imagen conserva
+    // sus dimensiones naturales y solo recibe una transformación CSS.
+    const fitScale = Math.min(availableWidth / displayWidth, availableHeight / displayHeight);
+    const imageWidth = image.naturalWidth * fitScale * photoZoom;
+    const imageHeight = image.naturalHeight * fitScale * photoZoom;
+    const frameWidth = (isQuarterTurn ? image.naturalHeight : image.naturalWidth) * fitScale * photoZoom;
+    const frameHeight = (isQuarterTurn ? image.naturalWidth : image.naturalHeight) * fitScale * photoZoom;
 
+    imageFrame.style.width = `${frameWidth}px`;
+    imageFrame.style.height = `${frameHeight}px`;
     image.style.maxWidth = "none";
-
     image.style.maxHeight = "none";
-
-    image.style.width = `${image.naturalWidth * fitScale * photoZoom}px`;
-
-    image.style.height = `${image.naturalHeight * fitScale * photoZoom}px`;
-
+    image.style.width = `${imageWidth}px`;
+    image.style.height = `${imageHeight}px`;
+    image.style.transform = `translate(-50%, -50%) rotate(${photoRotation}deg)`;
   }
 
-
-
   if (elements.photoZoomLevel) elements.photoZoomLevel.textContent = `${Math.round(photoZoom * 100)}%`;
-
   if (elements.photoZoomOut) elements.photoZoomOut.disabled = photoZoom <= MIN_PHOTO_ZOOM;
-
   if (elements.photoZoomIn) elements.photoZoomIn.disabled = photoZoom >= MAX_PHOTO_ZOOM;
-
 }
 
+function rotatePhotoClockwise() {
+  if (!elements.photoViewerImage?.naturalWidth || !elements.photoViewerDialog?.open) return;
 
+  photoRotation = (photoRotation + 90) % 360;
+  updatePhotoZoom(photoZoom);
+
+  // La vista vuelve al inicio del marco para que la foto rotada se vea completa
+  // cuando está en el nivel sin zoom; con zoom, sigue pudiéndose desplazar.
+  if (elements.photoViewerStage) {
+    elements.photoViewerStage.scrollTop = 0;
+    elements.photoViewerStage.scrollLeft = 0;
+  }
+}
 
 let photoViewerRequestNumber = 0;
 
 async function openPhotoViewer(memory) {
-
   if (!elements.photoViewerDialog || !elements.photoViewerImage || !memory?.driveFileId) return;
 
   const requestNumber = ++photoViewerRequestNumber;
   const image = elements.photoViewerImage;
+  const imageFrame = elements.photoViewerImageFrame;
   const dialog = elements.photoViewerDialog;
 
+  stopPhotoViewerLoadingMessages();
   image.onload = null;
   image.onerror = null;
   image.removeAttribute("src");
   image.hidden = true;
+  if (imageFrame) imageFrame.hidden = true;
 
   if (elements.photoViewerLoading) elements.photoViewerLoading.hidden = false;
   if (elements.photoViewerStatus) {
@@ -2965,9 +3167,14 @@ async function openPhotoViewer(memory) {
     elements.photoViewerStage.scrollLeft = 0;
   }
 
+  photoRotation = 0;
+  photoZoom = 1;
+
   if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
   if (!dialog.open) return;
+
   updatePhotoZoom(1);
+  startPhotoViewerLoadingMessages();
 
   try {
     // La tarjeta usa solo la miniatura. El original se solicita recién al ampliar.
@@ -3013,7 +3220,9 @@ async function openPhotoViewer(memory) {
     if (requestNumber !== photoViewerRequestNumber || !dialog.open) return;
 
     image.hidden = false;
+    if (imageFrame) imageFrame.hidden = false;
     if (elements.photoViewerLoading) elements.photoViewerLoading.hidden = true;
+    stopPhotoViewerLoadingMessages();
     if (elements.photoViewerStatus) elements.photoViewerStatus.hidden = true;
     updatePhotoZoom(1);
 
@@ -3021,6 +3230,7 @@ async function openPhotoViewer(memory) {
     if (requestNumber !== photoViewerRequestNumber || !dialog.open) return;
     console.error(`No se pudo cargar la foto original ${memory.fileName || memory.id}:`, error);
     if (elements.photoViewerLoading) elements.photoViewerLoading.hidden = true;
+    stopPhotoViewerLoadingMessages();
     if (elements.photoViewerStatus) {
       elements.photoViewerStatus.textContent = "No se pudo cargar la foto original. Cerrá la imagen y volvé a intentarlo.";
       elements.photoViewerStatus.hidden = false;
@@ -3028,22 +3238,18 @@ async function openPhotoViewer(memory) {
   }
 }
 
-
-
 function closePhotoViewer() {
-
   photoViewerRequestNumber += 1;
+  stopPhotoViewerLoadingMessages();
   if (elements.photoViewerDialog?.open) elements.photoViewerDialog.close();
-
 }
 
 if (elements.photoViewerDialog) {
   elements.photoViewerDialog.addEventListener("close", () => {
     photoViewerRequestNumber += 1;
+    stopPhotoViewerLoadingMessages();
   });
 }
-
-
 
 // Recalcular el ajuste cuando cambia la orientación o el área visible del navegador móvil.
 function refreshPhotoViewerFit() {
@@ -3173,6 +3379,8 @@ elements.photoZoomReset?.addEventListener("click", () => {
   }
 
 });
+
+elements.photoRotateButton?.addEventListener("click", rotatePhotoClockwise);
 
 elements.photoViewerClose?.addEventListener("click", closePhotoViewer);
 

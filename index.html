@@ -282,6 +282,7 @@
                 >
                   <span id="upload-progress-fill" class="upload-progress-fill"></span>
                 </div>
+                <p id="upload-friendly-message" class="upload-friendly-message" aria-live="polite">Inmortalizando recuerdos ♥</p>
               </div>
 
               <p id="memory-form-message" class="form-message" role="status" aria-live="polite"></p>
@@ -472,14 +473,18 @@
             <button id="photo-zoom-out" class="photo-viewer-button" type="button" aria-label="Alejar imagen" title="Alejar">−</button>
             <span id="photo-zoom-level" class="photo-zoom-level">100%</span>
             <button id="photo-zoom-in" class="photo-viewer-button" type="button" aria-label="Acercar imagen" title="Acercar">+</button>
-            <button id="photo-zoom-reset" class="photo-viewer-button photo-viewer-reset" type="button">Ver completa</button>
+            <button id="photo-zoom-reset" class="photo-viewer-button photo-viewer-reset" type="button" title="Mostrar sin zoom">Ver sin zoom</button>
+            <button id="photo-rotate" class="photo-viewer-button photo-viewer-rotate" type="button" aria-label="Rotar imagen 90 grados" title="Rotar 90°">↻</button>
             <button id="photo-viewer-close" class="photo-viewer-button photo-viewer-close" type="button" aria-label="Cerrar foto" title="Cerrar">×</button>
           </div>
         </div>
         <div id="photo-viewer-stage" class="photo-viewer-stage">
-          <span id="photo-viewer-loading" class="loading-indicator photo-viewer-loading" role="status" aria-label="Cargando foto original"></span>
+          <span id="photo-viewer-loading" class="loading-indicator photo-viewer-loading" aria-hidden="true"></span>
+          <p id="photo-viewer-loading-message" class="photo-viewer-loading-message" role="status" aria-live="polite" hidden>Cargando recuerditos ♥</p>
           <p id="photo-viewer-status" class="photo-viewer-status" role="status" aria-live="polite" hidden></p>
-          <img id="photo-viewer-image" class="photo-viewer-image" alt="Foto ampliada" hidden />
+          <div id="photo-viewer-image-frame" class="photo-viewer-image-frame" hidden>
+            <img id="photo-viewer-image" class="photo-viewer-image" alt="Foto ampliada" hidden />
+          </div>
         </div>
         <p class="photo-viewer-help">Usá + y −, la rueda del mouse o pellizcá la pantalla para ajustar el zoom. Podés desplazarte por la imagen cuando está ampliada.</p>
       </div>
