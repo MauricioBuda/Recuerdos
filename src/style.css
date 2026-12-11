@@ -1233,6 +1233,21 @@ position: absolute; top: 50%; left: 50%; display: block; max-width: none; max-he
 width: auto; height: auto; object-fit: contain; margin: 0; transform-origin: center center;
 user-select: none; -webkit-user-drag: none; touch-action: pan-x pan-y;
 }
+.photo-viewer-quality-spinner {
+position: absolute; top: 50%; left: 50%; z-index: 4;
+width: 30px; height: 30px; margin: -15px 0 0 -15px;
+border: 2px solid rgb(255 255 255 / 32%);
+border-top-color: rgb(255 255 255 / 96%);
+border-radius: 50%;
+background: rgb(20 18 16 / 34%);
+box-shadow: 0 2px 12px rgb(0 0 0 / 20%);
+backdrop-filter: blur(2px);
+-webkit-backdrop-filter: blur(2px);
+pointer-events: none;
+animation: photo-quality-spin 0.8s linear infinite;
+}
+.photo-viewer-quality-spinner[hidden] { display: none !important; }
+@keyframes photo-quality-spin { to { transform: rotate(360deg); } }
 .photo-viewer-loading {
 grid-area: 1 / 1; place-self: center; z-index: 2;
 border-color: rgb(248 244 238 / 28%);

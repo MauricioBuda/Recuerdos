@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Puente de Nuestros recuerdos</title>
+  </head>
+  <body>
+    <script>
+      (function () {
+        "use strict";
+
+        const CHANNEL = "NUESTROS_RECUERDOS_DRIVE_BRIDGE_V1";
+
+        // El puente puede quedar dentro de varios iframes internos de HtmlService.
+        // window.top siempre referencia la página que contiene la aplicación.
+        let hostWindow = null;
+        try {
+          if (window.top && window.top !== window) {
+            hostWindow = window.top;
+          }
+        } catch (_) {
+          hostWindow = null;
+        }
+
+        function postToHost(message, origin) {
+          if (!hostWindow) return;
+          hostWindow.postMessage(message, origin || "*");
+        }
+
+        function reply(origin, requestId, ok, value) {
+          const message = {
+            channel: CHANNEL,
+            type: "result",
+            requestId: requestId,
+            ok: ok
+          };
+
+          if (ok) {
+            message.data = value;
+          } else {
+            message.error = String(
+              value && value.message
+                ? value.message
+                : value || "Error desconocido en Apps Script."
+            );
+          }
+
+          postToHost(message, origin);
+        }
+
+        window.addEventListener("message", function (event) {
+          // Solo se aceptan solicitudes de la página que contiene la aplicación.
+          if (!hostWindow || event.source !== hostWindow) return;
+
+          const message = event.data;
+          if (!message || message.channel !== CHANNEL || message.type !== "request") return;
+          if (!message.requestId || typeof message.requestId !== "string") return;
+
+          const origin = event.origin || "*";
+          const id = message.requestId;
+          const token = message.token;
+          const payload = message.payload || {};
+
+          const runner = google.script.run
+            .withSuccessHandler(function (result) {
+              reply(origin, id, true, result);
+            })
+            .withFailureHandler(function (error) {
+              reply(origin, id, false, error);
+            });
+
+          try {
+            switch (message.action) {
+              case "load":
+                runner.apiGetData(token);
+                break;
+              case "save-folder":
+                runner.apiSaveFolder(token, payload);
+                break;
+              case "rename-folder":
+                runner.apiRenameFolder(token, payload.id, payload.title);
+                break;
+              case "delete-folder":
+                runner.apiDeleteFolder(token, payload.id);
+                break;
+              case "save-memory":
+                runner.apiSaveMemory(token, payload);
+                break;
+              case "save-optimized-media":
+                runner.apiSaveOptimizedMedia(token, payload.id, payload);
+                break;
+              case "set-favorite":
+                runner.apiSetMemoryFavorite(token, payload.id, payload.isFavorite);
+                break;
+              case "move-memory":
+                runner.apiMoveMemory(token, payload.id, payload.folderId);
+                break;
+              case "delete-memory":
+                runner.apiDeleteMemory(token, payload.id);
+                break;
+              case "get-media":
+                runner.apiGetMedia(token, payload.fileId);
+                break;
+              case "get-optimized-media":
+                runner.apiGetOptimizedMedia(token, payload.fileId);
+                break;
+              case "get-thumbnail":
+                runner.apiGetThumbnail(token, payload.fileId);
+                break;
+              default:
+                reply(origin, id, false, "Operación desconocida.");
+            }
+          } catch (error) {
+            reply(origin, id, false, error);
+          }
+        });
+
+        if (hostWindow) {
+          postToHost({ channel: CHANNEL, type: "ready" }, "*");
+        }
+      })();
+    </script>
+  </body>
+</html>
