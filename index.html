@@ -265,26 +265,6 @@
                 </div>
               </fieldset>
 
-              <div id="upload-progress-area" class="upload-progress-area" hidden>
-                <div class="upload-progress-status">
-                  <span class="upload-spinner" aria-hidden="true"></span>
-                  <p id="upload-status" role="status" aria-live="polite">Preparando...</p>
-                  <strong id="upload-progress-percent">0%</strong>
-                </div>
-                <div
-                  id="upload-progress"
-                  class="upload-progress-track"
-                  role="progressbar"
-                  aria-label="Progreso del guardado"
-                  aria-valuemin="0"
-                  aria-valuemax="100"
-                  aria-valuenow="0"
-                >
-                  <span id="upload-progress-fill" class="upload-progress-fill"></span>
-                </div>
-                <p id="upload-friendly-message" class="upload-friendly-message" aria-live="polite">Inmortalizando recuerdos ♥</p>
-              </div>
-
               <p id="memory-form-message" class="form-message" role="status" aria-live="polite"></p>
 
               <div class="form-actions">
@@ -475,6 +455,34 @@
             <button id="photo-zoom-in" class="photo-viewer-button" type="button" aria-label="Acercar imagen" title="Acercar">+</button>
             <button id="photo-zoom-reset" class="photo-viewer-button photo-viewer-reset" type="button" title="Mostrar sin zoom">Ver sin zoom</button>
             <button id="photo-rotate" class="photo-viewer-button photo-viewer-rotate" type="button" aria-label="Rotar imagen 90 grados" title="Rotar 90°">↻</button>
+            <!-- Descargar fotografía -->
+<button
+  id="photo-download"
+  class="photo-viewer-button"
+  type="button"
+  aria-label="Descargar fotografía original"
+  title="Descargar original"
+>
+  <svg class="photo-viewer-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 3v13"/>
+    <path d="m6.5 10 5.5 6 5.5-6"/>
+    <path d="M3.5 20h17"/>
+  </svg>
+</button>
+
+<!-- Compartir fotografía -->
+<button
+  id="photo-share"
+  class="photo-viewer-button"
+  type="button"
+  aria-label="Compartir enlace a esta fotografía"
+  title="Compartir"
+>
+  <svg class="photo-viewer-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 3.5H7a4 4 0 0 0-4 4v9.5a4 4 0 0 0 4 4h10a4 4 0 0 0 4-4v-4"/>
+    <path d="M11 14.5C11.8 8.7 15.5 5.3 20 5.1V2.4L23 5.6 20 8.8V7.3C16.2 7.5 13.1 10 11 14.5Z"/>
+  </svg>
+</button>
             <button id="photo-viewer-close" class="photo-viewer-button photo-viewer-close" type="button" aria-label="Cerrar foto" title="Cerrar">×</button>
           </div>
         </div>
@@ -490,6 +498,26 @@
         <p class="photo-viewer-help">Usá + y −, la rueda del mouse o pellizcá la pantalla para ajustar el zoom. Podés desplazarte por la imagen cuando está ampliada.</p>
       </div>
     </dialog>
+
+    <div id="upload-progress-area" class="upload-progress-area upload-progress-overlay" hidden>
+      <div class="upload-progress-status">
+        <span class="upload-spinner" aria-hidden="true"></span>
+        <p id="upload-status" role="status" aria-live="polite">Preparando...</p>
+        <strong id="upload-progress-percent">0%</strong>
+      </div>
+      <div
+        id="upload-progress"
+        class="upload-progress-track"
+        role="progressbar"
+        aria-label="Progreso del guardado"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+      >
+        <span id="upload-progress-fill" class="upload-progress-fill"></span>
+      </div>
+      <p id="upload-friendly-message" class="upload-friendly-message" aria-live="polite">Inmortalizando recuerdos ♥</p>
+    </div>
 
     <div id="favorites-toast" class="favorites-toast" role="status" aria-live="polite" hidden></div>
   </body>

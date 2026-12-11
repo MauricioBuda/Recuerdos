@@ -180,6 +180,10 @@ const elements = {
 
   photoViewerCaption: $("#photo-viewer-caption"),
 
+  photoDownloadButton: $("#photo-download"),
+
+  photoShareButton: $("#photo-share"),
+
   photoViewerStage: $("#photo-viewer-stage"),
 
   photoViewerLoading: $("#photo-viewer-loading"),
@@ -261,6 +265,10 @@ const state = {
   backendUserUid: null,
 
   backendLoadPromise: null,
+
+  pendingSharedNavigation: null,
+
+  sharedNavigationHandled: false,
 
 };
 
@@ -699,7 +707,7 @@ function setUploadInteractionLock(active) {
       (element) => ({ element, inert: element.inert }),
     );
 
-    uploadInteractionSnapshot = { controls, inertTargets };
+    uploadInteractionSnapshot = { controls, inertTargets, scrollY: window.scrollY };
 
     controls.forEach(({ element }) => {
       element.disabled = true;
@@ -709,12 +717,14 @@ function setUploadInteractionLock(active) {
       element.inert = true;
     });
 
+    document.documentElement.classList.add("is-uploading-memory");
     document.body.classList.add("is-uploading-memory");
     elements.uploadProgressArea?.classList.add("is-active-upload");
     return;
   }
 
   if (!uploadInteractionSnapshot) {
+    document.documentElement.classList.remove("is-uploading-memory");
     document.body.classList.remove("is-uploading-memory");
     elements.uploadProgressArea?.classList.remove("is-active-upload");
     return;
@@ -728,43 +738,31 @@ function setUploadInteractionLock(active) {
     element.inert = inert;
   });
 
+  const previousScrollY = uploadInteractionSnapshot.scrollY;
   uploadInteractionSnapshot = null;
+  document.documentElement.classList.remove("is-uploading-memory");
   document.body.classList.remove("is-uploading-memory");
   elements.uploadProgressArea?.classList.remove("is-active-upload");
+
+  // Restaurar la posición exacta si el navegador intentó desplazar la página
+  // durante la transición entre el estado bloqueado y el estado normal.
+  window.scrollTo(0, previousScrollY || 0);
 }
 
-function scrollToUploadProgress() {
-  const content = elements.uploadSectionContent;
+function preventPageScrollDuringUpload(event) {
+  if (!document.body.classList.contains("is-uploading-memory")) return;
 
-  // Finalizar cualquier animación de apertura antes de calcular la posición.
-  // Así el desplazamiento no apunta a una altura intermedia del formulario.
-  if (content) {
-    if (uploadSectionTransitionTimer !== null) {
-      window.clearTimeout(uploadSectionTransitionTimer);
-      uploadSectionTransitionTimer = null;
-    }
-
-    content.hidden = false;
-    content.inert = false;
-    content.classList.add("is-expanded");
-    content.style.maxHeight = "none";
-    content.style.opacity = "1";
-    content.style.transform = "none";
-    content.style.overflow = "";
+  if (event.type === "keydown") {
+    const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"]);
+    if (!scrollKeys.has(event.key)) return;
   }
 
-  window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => {
-      if (!elements.uploadProgressArea || elements.uploadProgressArea.hidden) return;
-
-      const headerHeight = $(".site-header")?.getBoundingClientRect().height || 0;
-      const progressTop = window.scrollY + elements.uploadProgressArea.getBoundingClientRect().top;
-      const targetTop = Math.max(0, progressTop - headerHeight - 18);
-
-      window.scrollTo({ top: targetTop, behavior: "smooth" });
-    });
-  });
+  event.preventDefault();
 }
+
+window.addEventListener("wheel", preventPageScrollDuringUpload, { passive: false });
+window.addEventListener("touchmove", preventPageScrollDuringUpload, { passive: false });
+window.addEventListener("keydown", preventPageScrollDuringUpload, true);
 
 function updateUploadProgress(percent, status) {
   const value = Math.round(Math.max(0, Math.min(100, Number(percent) || 0)));
@@ -1034,6 +1032,8 @@ async function refreshDataFromDrive() {
 
     renderMemories();
 
+    handlePendingSharedNavigation();
+
     setMessage(elements.loginMessage, `Conectado con Google Drive. ${state.memories.length} recuerdo(s) cargado(s).`, "success");
 
   } catch (error) {
@@ -1111,6 +1111,95 @@ function showFavoriteToast(message, isError = false) {
     elements.favoritesToast.classList.remove("is-error");
     state.favoriteToastTimer = null;
   }, 3000);
+}
+
+function buildSharedAppUrl(parameter, value) {
+  const currentUrl = new URL(window.location.href);
+  const localHosts = new Set(["localhost", "127.0.0.1", "::1"]);
+
+  if (currentUrl.protocol !== "https:" || localHosts.has(currentUrl.hostname)) {
+    throw new Error("Para compartir enlaces, abrí la versión publicada de Nuestros recuerdos.");
+  }
+
+  const shareUrl = new URL(currentUrl.pathname, currentUrl.origin);
+  shareUrl.searchParams.set(parameter, String(value));
+  return shareUrl.toString();
+}
+
+async function shareApplicationLink(url, title, text) {
+  const shareData = { title, text, url };
+
+  if (typeof navigator.share === "function") {
+    try {
+      await navigator.share(shareData);
+      showFavoriteToast("Enlace listo para compartir.");
+      return;
+    } catch (error) {
+      // Cancelar el menú nativo no debe disparar una copia inesperada.
+      if (error?.name === "AbortError") return;
+      console.warn("No se pudo abrir el menú nativo para compartir:", error);
+    }
+  }
+
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(url);
+      showFavoriteToast("Enlace copiado. Ya podés enviárselo a Ro.");
+      return;
+    } catch (error) {
+      console.warn("No se pudo copiar el enlace automáticamente:", error);
+    }
+  }
+
+  window.prompt("Copiá este enlace para compartirlo:", url);
+}
+
+async function shareMemoryLink(memoryId) {
+  const memory = state.memories.find((item) => item.id === memoryId);
+  if (!memory || memory.mediaType !== "image") {
+    showFavoriteToast("No se encontró la fotografía que querés compartir.", true);
+    return;
+  }
+
+  try {
+    const url = buildSharedAppUrl("recuerdo", memory.id);
+    const title = memory.fileName || "Un recuerdo nuestro";
+    await shareApplicationLink(url, title, "Te comparto este recuerdo de Nuestros recuerdos:");
+  } catch (error) {
+    showFavoriteToast(error.message || "No se pudo preparar el enlace.", true);
+  }
+}
+
+async function shareFolderLink(folderId, folderTitle = "Nuestros recuerdos") {
+  try {
+    const url = buildSharedAppUrl("carpeta", folderId);
+    const title = folderId === "unorganized" ? "Archivos sin carpeta asignada" : folderTitle;
+    await shareApplicationLink(url, title, "Te comparto esta carpeta de Nuestros recuerdos:");
+  } catch (error) {
+    showFavoriteToast(error.message || "No se pudo preparar el enlace.", true);
+  }
+}
+
+function captureSharedNavigationFromUrl() {
+  const currentUrl = new URL(window.location.href);
+  const memoryId = currentUrl.searchParams.get("recuerdo");
+  const folderId = currentUrl.searchParams.get("carpeta");
+
+  if (!memoryId && !folderId) return null;
+
+  // Se retira el parámetro una vez capturado para que actualizar la página no
+  // vuelva a abrir el mismo recuerdo o carpeta de manera inesperada.
+  currentUrl.searchParams.delete("recuerdo");
+  currentUrl.searchParams.delete("carpeta");
+  window.history.replaceState(
+    window.history.state,
+    "",
+    `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+  );
+
+  if (memoryId && folderId) return { type: "invalid" };
+  if (memoryId) return { type: "memory", id: memoryId };
+  return { type: "folder", id: folderId };
 }
 
 
@@ -1809,6 +1898,8 @@ const AUTHORIZED_EMAILS = [
 
 ].map((email) => email.trim().toLocaleLowerCase("es-AR"));
 
+state.pendingSharedNavigation = captureSharedNavigationFromUrl();
+
 
 
 let isSigningIn = false;
@@ -1834,6 +1925,8 @@ async function showAuthenticatedApp(user) {
     renderFolders();
 
     renderMemories();
+
+    handlePendingSharedNavigation();
 
     return;
 
@@ -2659,6 +2752,40 @@ function openFolder(folderId) {
   });
 }
 
+function handlePendingSharedNavigation() {
+  if (!state.backendReady || state.sharedNavigationHandled || !state.pendingSharedNavigation) return;
+
+  const navigation = state.pendingSharedNavigation;
+  state.pendingSharedNavigation = null;
+  state.sharedNavigationHandled = true;
+
+  if (navigation.type === "invalid") {
+    showFavoriteToast("El enlace no es válido: contiene más de un destino.", true);
+    return;
+  }
+
+  if (navigation.type === "memory") {
+    const memory = state.memories.find((item) => item.id === navigation.id);
+    if (!memory || memory.mediaType !== "image" || !memory.driveFileId) {
+      showFavoriteToast("No se encontró la fotografía compartida o ya no está disponible.", true);
+      return;
+    }
+
+    void openPhotoViewer(memory);
+    return;
+  }
+
+  if (navigation.type === "folder") {
+    const exists = navigation.id === "unorganized" || state.folders.some((folder) => folder.id === navigation.id);
+    if (!exists) {
+      showFavoriteToast("La carpeta compartida ya no existe o no está disponible.", true);
+      return;
+    }
+
+    openFolder(navigation.id);
+  }
+}
+
 async function renameFolder(folderId) {
   const folder = state.folders.find((item) => item.id === folderId);
   if (!folder) return;
@@ -2766,7 +2893,13 @@ function renderFolders() {
       makeElement("span", "folder-card-meta", `${unorganizedCount} ${unorganizedCount === 1 ? "archivo" : "archivos"}`),
     );
     openButton.addEventListener("click", () => openFolder("unorganized"));
-    card.append(openButton);
+    const actions = makeElement("div", "folder-card-actions");
+    const shareButton = makeElement("button", "button button-quiet folder-card-action", "Compartir");
+    shareButton.type = "button";
+    shareButton.setAttribute("aria-label", "Compartir archivos sin carpeta asignada");
+    shareButton.addEventListener("click", () => shareFolderLink("unorganized"));
+    actions.append(shareButton);
+    card.append(openButton, actions);
     elements.foldersGrid.append(card);
   }
 
@@ -2784,13 +2917,17 @@ function renderFolders() {
     openButton.addEventListener("click", () => openFolder(folder.id));
 
     const actions = makeElement("div", "folder-card-actions");
+    const shareButton = makeElement("button", "button button-quiet folder-card-action", "Compartir");
+    shareButton.type = "button";
+    shareButton.setAttribute("aria-label", `Compartir la carpeta ${folder.title}`);
+    shareButton.addEventListener("click", () => shareFolderLink(folder.id, folder.title));
     const renameButton = makeElement("button", "button button-quiet folder-card-action", "Renombrar");
     renameButton.type = "button";
     renameButton.addEventListener("click", () => renameFolder(folder.id));
     const deleteButton = makeElement("button", "button button-quiet folder-card-action", "Eliminar");
     deleteButton.type = "button";
     deleteButton.addEventListener("click", () => deleteFolder(folder.id));
-    actions.append(renameButton, deleteButton);
+    actions.append(shareButton, renameButton, deleteButton);
     card.append(openButton, actions);
     elements.foldersGrid.append(card);
   });
@@ -2954,7 +3091,6 @@ async function saveMemory(event) {
     uploadLockActive = true;
     uploadStarted = true;
     startUploadFriendlyMessages();
-    scrollToUploadProgress();
 
     await updateMemoryDateSuggestion();
     const memoryDate = elements.memoryDate.value;
@@ -3137,6 +3273,9 @@ async function saveMemory(event) {
   } finally {
     stopUploadFriendlyMessages();
     if (uploadLockActive) setUploadInteractionLock(false);
+    if (elements.uploadProgressArea?.classList.contains("has-error")) {
+      elements.uploadProgressArea.hidden = true;
+    }
     state.isSavingMemory = false;
   }
 }
@@ -3684,6 +3823,48 @@ function closePhotoViewer() {
   if (elements.photoViewerDialog?.open) elements.photoViewerDialog.close();
 }
 
+function getSafeDownloadName(fileName) {
+  const safeName = String(fileName || "recuerdo")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
+    .trim()
+    .slice(0, 180);
+  return safeName || "recuerdo";
+}
+
+async function downloadCurrentPhoto() {
+  const memory = state.memories.find((item) => item.id === photoViewerCurrentMemoryId);
+  const button = elements.photoDownloadButton;
+  if (!memory?.driveFileId || memory.mediaType !== "image" || button?.disabled) return;
+
+  if (button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  }
+
+  showFavoriteToast("Preparando la fotografía original para descargar...");
+  try {
+    const originalBlob = await getOriginalBlobForMemory(memory);
+    const objectUrl = URL.createObjectURL(originalBlob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = getSafeDownloadName(memory.fileName);
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    showFavoriteToast("Descarga de la fotografía original iniciada.");
+  } catch (error) {
+    console.error("No se pudo descargar la fotografía original:", error);
+    showFavoriteToast(`No se pudo descargar la fotografía. ${error.message || error}`, true);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+}
+
 if (elements.photoViewerDialog) {
   elements.photoViewerDialog.addEventListener("close", () => {
     photoViewerRequestNumber += 1;
@@ -3826,6 +4007,14 @@ elements.photoZoomReset?.addEventListener("click", () => {
 });
 
 elements.photoRotateButton?.addEventListener("click", rotatePhotoClockwise);
+
+elements.photoDownloadButton?.addEventListener("click", () => {
+  void downloadCurrentPhoto();
+});
+
+elements.photoShareButton?.addEventListener("click", () => {
+  if (photoViewerCurrentMemoryId) void shareMemoryLink(photoViewerCurrentMemoryId);
+});
 
 elements.photoViewerClose?.addEventListener("click", closePhotoViewer);
 

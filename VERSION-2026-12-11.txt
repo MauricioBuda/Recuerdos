@@ -1,0 +1,4 @@
+Proyecto: Nuestros recuerdos
+Base: recuerdos-optimizado.zip
+Actualización: compartir enlaces privados, descarga de original y bloqueo de scroll con progreso centrado.
+Producción: sin modificar.
