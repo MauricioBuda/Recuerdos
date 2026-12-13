@@ -1996,14 +1996,100 @@ body.is-uploading-memory::before {
   text-align: center;
 }
 
-/* Los controles de compartir y descarga se adaptan a barras angostas. */
+/* Barra del visor: todos los controles permanecen en una sola fila. */
 .photo-viewer-controls {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 @media (max-width: 560px) {
+  .photo-viewer-toolbar {
+    width: 100%;
+    min-width: 0;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
   .photo-viewer-controls {
-    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 auto;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
+  .photo-viewer-button {
+    flex: 0 0 32px;
+    width: 32px;
+    min-width: 32px;
+    height: 34px;
+    padding: 0;
+  }
+
+  .photo-viewer-reset {
+    flex: 0 0 76px;
+    width: 76px;
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .photo-zoom-level {
+    flex: 0 0 34px;
+    width: 34px;
+    min-width: 34px;
+    font-size: 11px;
+  }
+
+  .photo-viewer-close {
+    margin-left: 0;
+  }
+
+  .photo-viewer-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .photo-viewer-loading-message {
+    font-size: 13px;
+  }
+
+  .photo-viewer-help {
+    font-size: 11px;
+  }
+}
+
+/* Ajustes adicionales para celulares pequeños. */
+@media (max-width: 360px) {
+  .photo-viewer-controls {
+    gap: 2px;
+  }
+
+  .photo-viewer-button {
+    flex-basis: 28px;
+    width: 28px;
+    min-width: 28px;
+    height: 32px;
+  }
+
+  .photo-viewer-reset {
+    flex-basis: 68px;
+    width: 68px;
+    font-size: 9px;
+  }
+
+  .photo-zoom-level {
+    flex-basis: 30px;
+    width: 30px;
+    min-width: 30px;
+    font-size: 10px;
+  }
+
+  .photo-viewer-icon {
+    width: 18px;
+    height: 18px;
   }
 }
 
