@@ -1,0 +1,6 @@
+Proyecto: Nuestros recuerdos
+Base: recuerdos-seleccion-personalizacion-visor-cola.zip
+Actualización: selector de portada con opción de foto local, selector de icono deshabilitado cuando hay foto, acciones compactas de carpetas (compartir/lápiz/papelera), carga global con spinner y bloqueo de interacción, carga inicial con capa global y desplazamiento a la carpeta tras personalizar.
+Conservado: selección múltiple, visor fotográfico, cola de subida, iconos SVG personalizados, controles móviles en una sola fila y todas las funciones previamente confirmadas.
+No incluido: miniaturas de videos.
+Producción: sin modificar. Probar en entorno independiente de Apps Script y Drive antes de cualquier despliegue.

@@ -383,9 +383,16 @@
                     <div class="form-control">
                       <label for="folder-cover-memory">Fotografía de portada</label>
                       <select id="folder-cover-memory" name="folderCoverMemory">
-                        <option value="">Usar el icono seleccionado</option>
+                        <option value="">Usar icono seleccionado</option>
+                        <option value="__device__">Elegir una foto de este dispositivo…</option>
                       </select>
-                      <span class="help-text">Se utiliza una foto ya guardada; no se duplica.</span>
+                      <input id="folder-cover-file" name="folderCoverFile" type="file" accept="image/*" hidden />
+                      <div id="folder-cover-preview" class="folder-cover-preview" hidden>
+                        <img id="folder-cover-preview-image" alt="Vista previa de la portada" />
+                        <span id="folder-cover-file-name"></span>
+                        <button id="folder-cover-clear" class="button button-quiet" type="button">Quitar foto</button>
+                      </div>
+                      <span class="help-text">Podés elegir una foto de este dispositivo o una que ya esté guardada.</span>
                     </div>
                     <div class="form-control">
                       <label for="folder-color">Color de la tarjeta</label>
@@ -583,5 +590,16 @@
     </div>
 
     <div id="favorites-toast" class="favorites-toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- Bloqueo global para operaciones de guardado y carga. Permanece fuera de #app para seguir visible cuando la aplicación queda inert. -->
+    <div id="global-loading-overlay" class="global-loading-overlay" hidden>
+      <div class="global-loading-card" role="status" aria-live="polite" aria-atomic="true">
+        <div id="global-loading-basic" class="global-loading-basic">
+          <span class="global-loading-spinner" aria-hidden="true"></span>
+          <p id="global-loading-message">Procesando…</p>
+        </div>
+        <div id="global-loading-content" class="global-loading-content" hidden></div>
+      </div>
+    </div>
   </body>
 </html>

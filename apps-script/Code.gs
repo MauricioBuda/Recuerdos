@@ -8,7 +8,9 @@ const CONFIG = {
 
 const ARCHIVO_DATOS = "datos_recuerdos.json";
 const CARPETA_ARCHIVOS = "archivos_recuerdos";
+const CARPETA_PORTADAS = "portadas_carpetas";
 const MAX_ARCHIVO_BYTES = 50 * 1024 * 1024;
+const MAX_PORTADA_CARPETA_BYTES = 5 * 1024 * 1024;
 
 // Copias semanales del índice JSON. No incluye archivos multimedia.
 const CARPETA_COPIAS_SEGURIDAD = "copias_seguridad";
@@ -89,7 +91,8 @@ function apiGetData(idToken) {
         createdAt: folder.createdAt || "",
         icon: String(folder.icon || "🖼️"),
         color: String(folder.color || ""),
-        coverMemoryId: String(folder.coverMemoryId || "")
+        coverMemoryId: String(folder.coverMemoryId || ""),
+        coverDriveFileId: String(folder.coverDriveFileId || "")
       };
     }),
     memories: datos.memories.map(function (recuerdo) {
@@ -114,14 +117,18 @@ function apiGetData(idToken) {
   };
 }
 
-function normalizarAparienciaCarpeta_(datos, entrada) {
+function normalizarAparienciaCarpeta_(datos, entrada, carpetaExistente) {
   entrada = entrada || {};
   const icon = String(entrada.icon || "🖼️").trim().slice(0, 16) || "🖼️";
   const color = String(entrada.color || "").trim();
   const coverMemoryId = String(entrada.coverMemoryId || "").trim();
+  const coverDriveFileId = String(entrada.coverDriveFileId || "").trim();
 
   if (color && !/^#[0-9a-f]{6}$/i.test(color)) {
     throw new Error("El color de la carpeta no tiene un formato válido.");
+  }
+  if (coverMemoryId && coverDriveFileId) {
+    throw new Error("La portada debe ser una fotografía guardada o una fotografía del dispositivo, no ambas.");
   }
 
   if (coverMemoryId) {
@@ -131,7 +138,50 @@ function normalizarAparienciaCarpeta_(datos, entrada) {
     }
   }
 
-  return { icon: icon, color: color, coverMemoryId: coverMemoryId };
+  if (coverDriveFileId) {
+    if (!carpetaExistente || String(carpetaExistente.coverDriveFileId || "") !== coverDriveFileId) {
+      throw new Error("La portada personalizada no pertenece a esta carpeta.");
+    }
+    const archivo = DriveApp.getFileById(coverDriveFileId);
+    if (!archivoDentroDeCarpeta_(archivo, obtenerCarpetaPortadas_().getId())) {
+      throw new Error("La fotografía de portada no pertenece al almacenamiento de esta aplicación.");
+    }
+  }
+
+  return {
+    icon: icon,
+    color: color,
+    coverMemoryId: coverMemoryId,
+    coverDriveFileId: coverDriveFileId
+  };
+}
+
+function crearArchivoPortadaCarpeta_(entrada) {
+  if (!entrada) return null;
+  const nombre = normalizarNombreArchivo_(entrada.name || "portada.webp");
+  const mimeType = String(entrada.mimeType || "").toLowerCase().slice(0, 100);
+  const base64 = String(entrada.base64 || "");
+  if (!nombre || !/^image\/(?:jpeg|png|webp)$/.test(mimeType)) {
+    throw new Error("La portada debe ser una imagen JPEG, PNG o WebP.");
+  }
+  if (!base64 || base64.length > Math.ceil(MAX_PORTADA_CARPETA_BYTES * 4 / 3) + 16) {
+    throw new Error("La imagen de portada está vacía o supera los 5 MB.");
+  }
+  const bytes = Utilities.base64Decode(base64);
+  if (!bytes.length || bytes.length > MAX_PORTADA_CARPETA_BYTES) {
+    throw new Error("La imagen de portada debe ocupar menos de 5 MB.");
+  }
+  return obtenerCarpetaPortadas_().createFile(Utilities.newBlob(bytes, mimeType, nombre));
+}
+
+function enviarPortadaCarpetaAlaPapeleraSiEsNuestra_(fileId) {
+  if (!fileId) return;
+  try {
+    const file = DriveApp.getFileById(fileId);
+    if (archivoDentroDeCarpeta_(file, obtenerCarpetaPortadas_().getId())) file.setTrashed(true);
+  } catch (error) {
+    console.warn("No se pudo enviar a la papelera una portada anterior:", fileId, error);
+  }
 }
 
 function apiSaveFolder(idToken, entrada) {
@@ -148,18 +198,33 @@ function apiSaveFolder(idToken, entrada) {
     });
     if (existe) throw new Error("Ya existe una carpeta con ese nombre.");
 
-    const apariencia = normalizarAparienciaCarpeta_(datos, entrada);
-    const folder = {
-      id: String(entrada.id || Utilities.getUuid()),
-      title: title,
-      createdAt: new Date().toISOString(),
-      icon: apariencia.icon,
-      color: apariencia.color,
-      coverMemoryId: apariencia.coverMemoryId
-    };
-    datos.folders.push(folder);
-    escribirDatos_(datos);
-    return folder;
+    const apariencia = normalizarAparienciaCarpeta_(datos, entrada, null);
+    let archivoPortada = null;
+    try {
+      archivoPortada = crearArchivoPortadaCarpeta_(entrada.coverFile);
+      const folder = {
+        id: String(entrada.id || Utilities.getUuid()),
+        title: title,
+        createdAt: new Date().toISOString(),
+        icon: apariencia.icon,
+        color: apariencia.color,
+        coverMemoryId: apariencia.coverMemoryId,
+        coverDriveFileId: archivoPortada ? archivoPortada.getId() : ""
+      };
+      datos.folders.push(folder);
+      try {
+        escribirDatos_(datos);
+      } catch (error) {
+        if (archivoPortada) archivoPortada.setTrashed(true);
+        throw error;
+      }
+      return folder;
+    } catch (error) {
+      if (archivoPortada) {
+        try { archivoPortada.setTrashed(true); } catch (_) { /* limpieza best effort */ }
+      }
+      throw error;
+    }
   });
 }
 
@@ -181,21 +246,44 @@ function apiUpdateFolder(idToken, entrada) {
     });
     if (duplicada) throw new Error("Ya existe una carpeta con ese nombre.");
 
-    const apariencia = normalizarAparienciaCarpeta_(datos, entrada);
-    folder.title = title;
-    folder.icon = apariencia.icon;
-    folder.color = apariencia.color;
-    folder.coverMemoryId = apariencia.coverMemoryId;
-    folder.updatedAt = new Date().toISOString();
-    escribirDatos_(datos);
-    return {
-      id: folder.id,
-      title: folder.title,
-      createdAt: folder.createdAt || "",
-      icon: folder.icon,
-      color: folder.color,
-      coverMemoryId: folder.coverMemoryId
-    };
+    const apariencia = normalizarAparienciaCarpeta_(datos, entrada, folder);
+    const portadaAnteriorId = String(folder.coverDriveFileId || "");
+    let archivoPortadaNuevo = null;
+    try {
+      archivoPortadaNuevo = crearArchivoPortadaCarpeta_(entrada.coverFile);
+      folder.title = title;
+      folder.icon = apariencia.icon;
+      folder.color = apariencia.color;
+      folder.coverMemoryId = apariencia.coverMemoryId;
+      folder.coverDriveFileId = archivoPortadaNuevo
+        ? archivoPortadaNuevo.getId()
+        : apariencia.coverDriveFileId;
+      folder.updatedAt = new Date().toISOString();
+      try {
+        escribirDatos_(datos);
+      } catch (error) {
+        if (archivoPortadaNuevo) archivoPortadaNuevo.setTrashed(true);
+        throw error;
+      }
+
+      if (portadaAnteriorId && portadaAnteriorId !== folder.coverDriveFileId) {
+        enviarPortadaCarpetaAlaPapeleraSiEsNuestra_(portadaAnteriorId);
+      }
+      return {
+        id: folder.id,
+        title: folder.title,
+        createdAt: folder.createdAt || "",
+        icon: folder.icon,
+        color: folder.color,
+        coverMemoryId: folder.coverMemoryId,
+        coverDriveFileId: folder.coverDriveFileId
+      };
+    } catch (error) {
+      if (archivoPortadaNuevo) {
+        try { archivoPortadaNuevo.setTrashed(true); } catch (_) { /* limpieza best effort */ }
+      }
+      throw error;
+    }
   });
 }
 
@@ -232,8 +320,9 @@ function apiDeleteFolder(idToken, id) {
     if (index < 0) throw new Error("La carpeta ya no existe.");
 
     const ahora = new Date().toISOString();
+    const portadaCarpetaId = String(datos.folders[index].coverDriveFileId || "");
     let movedCount = 0;
-    // Eliminar una carpeta nunca elimina recuerdos ni archivos de Drive.
+    // Eliminar una carpeta nunca elimina recuerdos ni archivos originales de Drive.
     datos.memories.forEach(function (recuerdo) {
       if (recuerdo.folderId === id) {
         recuerdo.folderId = "";
@@ -243,6 +332,7 @@ function apiDeleteFolder(idToken, id) {
     });
     datos.folders.splice(index, 1);
     escribirDatos_(datos);
+    if (portadaCarpetaId) enviarPortadaCarpetaAlaPapeleraSiEsNuestra_(portadaCarpetaId);
     return { ok: true, id: id, movedCount: movedCount, updatedAt: ahora };
   });
 }
@@ -458,6 +548,28 @@ function apiDeleteMemory(idToken, id) {
   });
 }
 
+function apiGetFolderCover(idToken, folderId) {
+  verificarUsuarioFirebase_(idToken);
+  folderId = String(folderId || "").trim();
+  if (!folderId) throw new Error("Falta identificar la carpeta.");
+
+  const datos = leerDatos_();
+  const folder = datos.folders.find(function (item) { return item.id === folderId; });
+  if (!folder || !folder.coverDriveFileId) throw new Error("La carpeta no tiene una portada personalizada.");
+
+  const file = DriveApp.getFileById(folder.coverDriveFileId);
+  if (!archivoDentroDeCarpeta_(file, obtenerCarpetaPortadas_().getId())) {
+    throw new Error("La portada no pertenece al almacenamiento de esta aplicación.");
+  }
+  const blob = file.getBlob();
+  const bytes = blob.getBytes();
+  if (bytes.length > MAX_PORTADA_CARPETA_BYTES) throw new Error("La portada supera el límite de visualización de 5 MB.");
+  return {
+    dataUrl: "data:" + (blob.getContentType() || "image/webp") + ";base64," + Utilities.base64Encode(bytes),
+    size: bytes.length
+  };
+}
+
 function apiGetMedia(idToken, fileId) {
   verificarUsuarioFirebase_(idToken);
   fileId = String(fileId || "");
@@ -652,6 +764,13 @@ function obtenerCarpetaArchivos_() {
   const carpetas = raiz.getFoldersByName(CARPETA_ARCHIVOS);
   if (carpetas.hasNext()) return carpetas.next();
   return raiz.createFolder(CARPETA_ARCHIVOS);
+}
+
+function obtenerCarpetaPortadas_() {
+  const raiz = obtenerCarpetaRaiz_();
+  const carpetas = raiz.getFoldersByName(CARPETA_PORTADAS);
+  if (carpetas.hasNext()) return carpetas.next();
+  return raiz.createFolder(CARPETA_PORTADAS);
 }
 
 function obtenerArchivoDatos_() {

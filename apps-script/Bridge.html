@@ -112,6 +112,9 @@
               case "get-thumbnail":
                 runner.apiGetThumbnail(token, payload.fileId);
                 break;
+              case "get-folder-cover":
+                runner.apiGetFolderCover(token, payload.folderId);
+                break;
               default:
                 reply(origin, id, false, "Operación desconocida.");
             }
