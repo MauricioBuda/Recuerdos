@@ -749,9 +749,11 @@ function stopUploadFriendlyMessages() {
 let globalLoadingCount = 0;
 let globalLoadingSnapshot = null;
 let uploadLoadingRelease = null;
+let folderEditorOverlayRelease = null;
+let memoryEditorOverlayRelease = null;
 
-function beginGlobalLoading(message = "Procesando…", { contentElement = null } = {}) {
-  const token = { released: false, contentElement, placeholder: null, originalHidden: contentElement?.hidden ?? false };
+function beginGlobalLoading(message = "Procesando…", { contentElement = null, editorMode = false } = {}) {
+  const token = { released: false, contentElement, editorMode, placeholder: null, originalHidden: contentElement?.hidden ?? false };
 
   if (!globalLoadingSnapshot) {
     const app = elements.appRoot;
@@ -778,9 +780,13 @@ function beginGlobalLoading(message = "Procesando…", { contentElement = null }
     contentElement.hidden = false;
     elements.globalLoadingContent.hidden = false;
     elements.globalLoadingContent.append(contentElement);
-    if (elements.globalLoadingBasic) elements.globalLoadingBasic.hidden = true;
+    if (elements.globalLoadingOverlay) {
+      elements.globalLoadingOverlay.classList.toggle("is-editor-mode", Boolean(editorMode));
+    }
+    if (elements.globalLoadingBasic) elements.globalLoadingBasic.hidden = Boolean(!editorMode);
   } else if (elements.globalLoadingBasic) {
     elements.globalLoadingBasic.hidden = false;
+    elements.globalLoadingOverlay?.classList.remove("is-editor-mode");
     if (elements.globalLoadingContent) elements.globalLoadingContent.hidden = true;
   }
 
@@ -797,7 +803,10 @@ function beginGlobalLoading(message = "Procesando…", { contentElement = null }
     globalLoadingCount = Math.max(0, globalLoadingCount - 1);
     if (globalLoadingCount > 0) return;
 
-    if (elements.globalLoadingOverlay) elements.globalLoadingOverlay.hidden = true;
+    if (elements.globalLoadingOverlay) {
+      elements.globalLoadingOverlay.hidden = true;
+      elements.globalLoadingOverlay.classList.remove("is-editor-mode");
+    }
     if (elements.globalLoadingBasic) elements.globalLoadingBasic.hidden = false;
     if (elements.globalLoadingContent) {
       elements.globalLoadingContent.hidden = true;
@@ -815,6 +824,45 @@ function beginGlobalLoading(message = "Procesando…", { contentElement = null }
     document.body.classList.remove("is-global-loading");
     window.scrollTo(0, snapshot?.scrollY || 0);
   };
+}
+
+function closeFolderEditorOverlay() {
+  if (!folderEditorOverlayRelease) return;
+  const release = folderEditorOverlayRelease;
+  folderEditorOverlayRelease = null;
+  release();
+}
+
+function openFolderEditorOverlay(message = "Personalizando una carpeta…") {
+  closeFolderEditorOverlay();
+  if (!elements.folderForm) return;
+  folderEditorOverlayRelease = beginGlobalLoading(message, {
+    contentElement: elements.folderForm,
+    editorMode: true,
+  });
+  window.requestAnimationFrame(() => elements.folderTitle?.focus({ preventScroll: true }));
+}
+
+function closeMemoryEditorOverlay() {
+  if (!memoryEditorOverlayRelease) return;
+  const release = memoryEditorOverlayRelease;
+  memoryEditorOverlayRelease = null;
+  release();
+}
+
+function openMemoryEditorOverlay(message = "Editando un recuerdo…") {
+  closeMemoryEditorOverlay();
+  if (!elements.memoryForm) return;
+  memoryEditorOverlayRelease = beginGlobalLoading(message, {
+    contentElement: elements.memoryForm,
+    editorMode: true,
+  });
+  window.requestAnimationFrame(() => {
+    const firstField = elements.existingFileDescriptionControl?.hidden
+      ? elements.description
+      : elements.existingFileDescription;
+    firstField?.focus({ preventScroll: true });
+  });
 }
 
 function setUploadInteractionLock(active) {
@@ -836,6 +884,13 @@ function setUploadInteractionLock(active) {
 
 function preventPageScrollDuringUpload(event) {
   if (!document.body.classList.contains("is-global-loading")) return;
+
+  // En los formularios de edición el contenido del cuadro puede desplazarse,
+  // pero nunca debe desplazarse la página que queda desenfocada detrás.
+  if (elements.globalLoadingOverlay?.classList.contains("is-editor-mode") &&
+      event.target instanceof Element && event.target.closest("#global-loading-content")) {
+    return;
+  }
 
   if (event.type === "keydown") {
     const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Spacebar"]);
@@ -1085,9 +1140,9 @@ async function refreshDataFromDrive() {
 
   elements.memoriesError.hidden = true;
 
-  elements.memoriesCount.textContent = "Conectando con Google Drive...";
+  elements.memoriesCount.textContent = "Acomodando nuestros recuerdos… ♥";
 
-  const stopLoading = beginGlobalLoading("Cargando recuerdos desde Google Drive…");
+  const stopLoading = beginGlobalLoading("Reconstruyendo recuerdos magicos ♥");
 
   try {
 
@@ -3161,7 +3216,8 @@ function openNewFolderForm() {
   resetFolderForm();
   refreshFolderCoverOptions();
   setMessage(elements.folderFormMessage, "");
-  setFolderFormOpen(true, true);
+  setFolderFormOpen(true, false);
+  openFolderEditorOverlay("Creando una carpeta nueva…");
 }
 
 function editFolderAppearance(folderId) {
@@ -3188,7 +3244,8 @@ function editFolderAppearance(folderId) {
   if (elements.folderSubmitButton) elements.folderSubmitButton.textContent = "Guardar personalización";
   if (elements.folderAppearanceDetails) elements.folderAppearanceDetails.open = true;
   setMessage(elements.folderFormMessage, `Personalizando «${folder.title}». Podés cambiar también su nombre.`, "");
-  setFolderFormOpen(true, true);
+  setFolderFormOpen(true, false);
+  openFolderEditorOverlay(`Personalizando «${folder.title}»…`);
 }
 
 function selectExistingFolderCover(memory) {
@@ -3340,6 +3397,7 @@ async function createFolder(event) {
     return;
   }
 
+  closeFolderEditorOverlay();
   state.isSavingFolder = true;
   const submitButton = elements.folderSubmitButton;
   if (submitButton) submitButton.disabled = true;
@@ -3396,6 +3454,9 @@ async function createFolder(event) {
     if (submitButton) submitButton.disabled = false;
     state.isSavingFolder = false;
     stopLoading();
+    if (state.folderFormOpen && elements.folderForm && !elements.folderForm.hidden && !folderEditorOverlayRelease) {
+      openFolderEditorOverlay(editingFolderId ? "Seguimos personalizando la carpeta…" : "Terminemos de crear la carpeta…");
+    }
     if (shouldScrollToFolder && savedFolderId) {
       window.requestAnimationFrame(() => {
         let card = [...(elements.foldersGrid?.querySelectorAll("[data-folder-id]") || [])]
@@ -3523,6 +3584,7 @@ function setFolderFormOpen(open, focusInput = false) {
 }
 
 elements.cancelFolderButton?.addEventListener("click", () => {
+  closeFolderEditorOverlay();
   resetFolderForm();
   setMessage(elements.folderFormMessage, "");
   setFolderFormOpen(false);
@@ -3947,6 +4009,7 @@ function setMemoryEditingMode(active) {
 
 function resetForm() {
 
+  closeMemoryEditorOverlay();
   elements.memoryForm.reset();
 
   state.exifSuggestionRequest += 1;
@@ -4134,6 +4197,7 @@ async function retrySelectedFileUpload(entryId) {
     return;
   }
 
+  if (state.isEditing) closeMemoryEditorOverlay();
   state.isSavingMemory = true;
   elements.uploadProgressArea.hidden = false;
   elements.uploadProgressArea.classList.remove("has-error");
@@ -4159,6 +4223,9 @@ async function retrySelectedFileUpload(entryId) {
     setUploadInteractionLock(false);
     elements.uploadProgressArea.hidden = true;
     state.isSavingMemory = false;
+    if (state.isEditing && !memoryEditorOverlayRelease) {
+      openMemoryEditorOverlay("El recuerdo sigue en edición…");
+    }
   }
 }
 
@@ -4186,6 +4253,8 @@ async function saveMemory(event) {
       setMessage(elements.formMessage, "No encontramos el recuerdo que querés editar. Actualizá la lista e intentá de nuevo.", "error");
       return;
     }
+
+    if (state.isEditing) closeMemoryEditorOverlay();
 
     elements.uploadProgressArea.hidden = false;
     elements.uploadProgressArea.classList.remove("has-error");
@@ -4381,6 +4450,9 @@ async function saveMemory(event) {
       elements.uploadProgressArea.hidden = true;
     }
     state.isSavingMemory = false;
+    if (state.isEditing && !memoryEditorOverlayRelease) {
+      openMemoryEditorOverlay("El recuerdo sigue en edición…");
+    }
   }
 }
 
@@ -4448,7 +4520,7 @@ function editMemory(id) {
 
 
 
-  document.querySelector("#subir")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  openMemoryEditorOverlay("Editando un recuerdo…");
 
 }
 

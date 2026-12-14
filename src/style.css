@@ -2562,7 +2562,71 @@ html.is-global-loading,
 body.is-global-loading {
   overflow: hidden !important;
   overscroll-behavior: none !important;
-  touch-action: none;
+}
+.global-loading-overlay.is-editor-mode .global-loading-card {
+  width: min(780px, calc(100vw - 28px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.global-loading-overlay.is-editor-mode .global-loading-basic {
+  display: grid;
+  justify-items: center;
+  padding: 17px 18px 10px;
+}
+.global-loading-overlay.is-editor-mode .global-loading-spinner {
+  display: none;
+}
+.global-loading-overlay.is-editor-mode .global-loading-basic p {
+  font-size: 15px;
+}
+.global-loading-overlay.is-editor-mode .global-loading-content {
+  display: block;
+  min-height: 0;
+  max-height: calc(100vh - 94px);
+  max-height: calc(100dvh - 94px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  padding: 0 18px 18px;
+}
+.global-loading-overlay.is-editor-mode .folder-form,
+.global-loading-overlay.is-editor-mode .memory-form {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+.global-loading-overlay.is-editor-mode .folder-form {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+}
+.global-loading-overlay.is-editor-mode .folder-form .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+@media (max-width: 560px) {
+  .global-loading-overlay.is-editor-mode {
+    padding: 10px;
+  }
+  .global-loading-overlay.is-editor-mode .global-loading-card {
+    width: calc(100vw - 20px);
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    border-radius: 16px;
+  }
+  .global-loading-overlay.is-editor-mode .global-loading-content {
+    max-height: calc(100vh - 82px);
+    max-height: calc(100dvh - 82px);
+    padding: 0 12px 14px;
+  }
+  .global-loading-overlay.is-editor-mode .global-loading-basic {
+    padding: 14px 12px 8px;
+  }
 }
 #upload-progress-area.is-active-upload {
   position: static !important;

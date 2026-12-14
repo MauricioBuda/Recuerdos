@@ -1,0 +1,17 @@
+Versión de desarrollo v7 — 14/12/2026
+
+Base: recuerdos-tarjetas-carpetas-una-fila.zip
+
+Cambios:
+- Crear y personalizar carpetas en un editor centrado con fondo desenfocado y página de fondo deshabilitada.
+- Editar recuerdos existentes en el mismo modo enfocado.
+- Scroll bloqueado en la página de fondo y desplazamiento interno habilitado en el formulario cuando hace falta.
+- Al guardar, mostrar el indicador global de proceso; si falla, devolver el formulario al modo de edición.
+- Mensaje inicial: «Reconstruyendo recuerdos magicos ♥».
+- Ocho colores adicionales para las tarjetas de carpetas.
+
+Sin cambios en Apps Script, Firebase o producción.
+
+Ver documentación:
+- ACTUALIZACION-BLOQUEO-EDICION-Y-COLORES.md
+- INFORME-VALIDACION-BLOQUEO-EDICION-Y-COLORES.md
