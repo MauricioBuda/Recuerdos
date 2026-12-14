@@ -381,20 +381,6 @@
                       </select>
                     </div>
                     <div class="form-control">
-                      <label for="folder-cover-memory">Fotografía de portada</label>
-                      <select id="folder-cover-memory" name="folderCoverMemory">
-                        <option value="">Usar icono seleccionado</option>
-                        <option value="__device__">Elegir una foto de este dispositivo…</option>
-                      </select>
-                      <input id="folder-cover-file" name="folderCoverFile" type="file" accept="image/*" hidden />
-                      <div id="folder-cover-preview" class="folder-cover-preview" hidden>
-                        <img id="folder-cover-preview-image" alt="Vista previa de la portada" />
-                        <span id="folder-cover-file-name"></span>
-                        <button id="folder-cover-clear" class="button button-quiet" type="button">Quitar foto</button>
-                      </div>
-                      <span class="help-text">Podés elegir una foto de este dispositivo o una que ya esté guardada.</span>
-                    </div>
-                    <div class="form-control">
                       <label for="folder-color">Color de la tarjeta</label>
                       <select id="folder-color" name="folderColor">
                         <option value="">Color original</option>
@@ -408,6 +394,44 @@
                         <option value="#E8DFD6">Arena</option>
                       </select>
                     </div>
+                    <div class="form-control folder-cover-control">
+                      <label for="folder-cover-memory">Tipo de portada</label>
+                      <select id="folder-cover-memory" name="folderCoverMemory">
+                        <option value="">Usar icono seleccionado</option>
+                        <option value="__device__">Elegir una foto de este dispositivo…</option>
+                      </select>
+                      <input id="folder-cover-file" name="folderCoverFile" type="file" accept="image/*" hidden />
+
+                      <div class="folder-cover-gallery-picker">
+                        <button id="folder-cover-gallery-toggle" class="button button-quiet" type="button" aria-expanded="false" aria-controls="folder-cover-gallery">
+                          Elegir una foto ya guardada…
+                        </button>
+                        <div id="folder-cover-gallery" class="folder-cover-gallery" hidden>
+                          <label for="folder-cover-folder">Primero elegí una carpeta</label>
+                          <select id="folder-cover-folder" aria-label="Filtrar fotografías por carpeta">
+                            <option value="">Elegí una carpeta…</option>
+                          </select>
+                          <div id="folder-cover-gallery-list" class="folder-cover-gallery-list" role="group" aria-label="Fotografías de la carpeta seleccionada"></div>
+                          <p id="folder-cover-gallery-empty" class="folder-cover-gallery-empty" hidden></p>
+                        </div>
+                      </div>
+
+                      <div id="folder-cover-preview" class="folder-cover-preview" hidden>
+                        <div id="folder-cover-cropper" class="folder-cover-cropper" aria-label="Vista previa recortada. Arrastrá la imagen para elegir qué parte mostrar en la portada.">
+                          <img id="folder-cover-preview-image" alt="Vista previa recortada de la portada" draggable="false" />
+                          <span class="folder-cover-cropper-hint">Arrastrá para ajustar el encuadre</span>
+                        </div>
+                        <div class="folder-cover-preview-meta">
+                          <span id="folder-cover-file-name"></span>
+                          <div class="folder-cover-preview-actions">
+                            <button id="folder-cover-reset-position" class="button button-quiet" type="button">Centrar</button>
+                            <button id="folder-cover-clear" class="button button-quiet" type="button">Quitar foto</button>
+                          </div>
+                        </div>
+                      </div>
+                      <span class="help-text">Podés elegir una foto del dispositivo o de tus recuerdos. Arrastrala para decidir qué parte se verá en la tarjeta.</span>
+                    </div>
+
                   </div>
                 </details>
                 <div class="form-actions">

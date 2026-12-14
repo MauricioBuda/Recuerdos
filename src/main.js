@@ -58,10 +58,17 @@ const elements = {
   folderIcon: $("#folder-icon"),
   folderColor: $("#folder-color"),
   folderCoverMemory: $("#folder-cover-memory"),
+  folderCoverGalleryToggle: $("#folder-cover-gallery-toggle"),
+  folderCoverGallery: $("#folder-cover-gallery"),
+  folderCoverFolder: $("#folder-cover-folder"),
+  folderCoverGalleryList: $("#folder-cover-gallery-list"),
+  folderCoverGalleryEmpty: $("#folder-cover-gallery-empty"),
   folderCoverFile: $("#folder-cover-file"),
   folderCoverPreview: $("#folder-cover-preview"),
+  folderCoverCropper: $("#folder-cover-cropper"),
   folderCoverPreviewImage: $("#folder-cover-preview-image"),
   folderCoverFileName: $("#folder-cover-file-name"),
+  folderCoverResetPosition: $("#folder-cover-reset-position"),
   folderCoverClear: $("#folder-cover-clear"),
   appRoot: $("#app"),
   globalLoadingOverlay: $("#global-loading-overlay"),
@@ -266,6 +273,10 @@ const state = {
   pendingFolderCoverPreviewUrl: "",
   previousFolderCoverSelection: "",
   lastFolderCoverSelection: "",
+  folderCoverPositionX: 50,
+  folderCoverPositionY: 50,
+  folderCoverDrag: null,
+  folderCoverGalleryObserver: null,
   folderCoverDataUrls: new Map(),
   folderCoverRequests: new Map(),
   multiSelectMode: false,
@@ -2844,6 +2855,8 @@ function getFolderAppearancePayload() {
     color: elements.folderColor?.value || "",
     coverMemoryId: selection && !["__device__", "__stored__"].includes(selection) ? selection : "",
     coverDriveFileId: selection === "__stored__" ? (editingFolder?.coverDriveFileId || "") : "",
+    coverPositionX: state.folderCoverPositionX,
+    coverPositionY: state.folderCoverPositionY,
   };
 }
 
@@ -2861,6 +2874,18 @@ function updateFolderIconControl() {
   updateFolderCoverOptionLabel();
 }
 
+function setFolderCoverPosition(x = 50, y = 50) {
+  state.folderCoverPositionX = Math.max(0, Math.min(100, Number.isFinite(Number(x)) ? Number(x) : 50));
+  state.folderCoverPositionY = Math.max(0, Math.min(100, Number.isFinite(Number(y)) ? Number(y) : 50));
+  if (elements.folderCoverPreviewImage) {
+    elements.folderCoverPreviewImage.style.objectPosition = `${state.folderCoverPositionX}% ${state.folderCoverPositionY}%`;
+  }
+}
+
+function resetFolderCoverPosition() {
+  setFolderCoverPosition(50, 50);
+}
+
 function clearPendingFolderCover() {
   if (state.pendingFolderCoverPreviewUrl) {
     URL.revokeObjectURL(state.pendingFolderCoverPreviewUrl);
@@ -2873,6 +2898,197 @@ function clearPendingFolderCover() {
   if (elements.folderCoverFile) elements.folderCoverFile.value = "";
 }
 
+function showFolderCoverPreview(source, name) {
+  if (!source || !elements.folderCoverPreviewImage || !elements.folderCoverPreview) return;
+  elements.folderCoverPreviewImage.src = source;
+  elements.folderCoverPreviewImage.style.objectPosition = `${state.folderCoverPositionX}% ${state.folderCoverPositionY}%`;
+  if (elements.folderCoverFileName) elements.folderCoverFileName.textContent = name || "Fotografía seleccionada";
+  elements.folderCoverPreview.hidden = false;
+}
+
+function setFolderCoverGalleryOpen(open) {
+  if (!elements.folderCoverGallery) return;
+  const isOpen = Boolean(open);
+  elements.folderCoverGallery.hidden = !isOpen;
+  elements.folderCoverGalleryToggle?.setAttribute("aria-expanded", String(isOpen));
+  if (elements.folderCoverGalleryToggle) {
+    elements.folderCoverGalleryToggle.textContent = isOpen ? "Ocultar fotografías guardadas" : "Elegir una foto ya guardada…";
+  }
+  if (isOpen) {
+    refreshFolderCoverGalleryFolders();
+    renderFolderCoverGallery();
+  } else if (state.folderCoverGalleryObserver) {
+    state.folderCoverGalleryObserver.disconnect();
+    state.folderCoverGalleryObserver = null;
+  }
+}
+
+function refreshFolderCoverGalleryFolders() {
+  const select = elements.folderCoverFolder;
+  if (!select) return;
+  const previous = select.value || "";
+  const selectedMemory = state.memories.find((memory) => memory.id === elements.folderCoverMemory?.value);
+  select.replaceChildren(new Option("Elegí una carpeta…", ""));
+  state.folders.forEach((folder) => select.add(new Option(folder.title, folder.id)));
+  select.add(new Option("Archivos sin carpeta asignada", "__unassigned__"));
+
+  const defaultFolder = selectedMemory
+    ? (selectedMemory.folderId || "__unassigned__")
+    : (state.editingFolderId || "");
+  const desired = previous || defaultFolder;
+  select.value = [...select.options].some((option) => option.value === desired) ? desired : "";
+}
+
+function renderFolderCoverGallery() {
+  const list = elements.folderCoverGalleryList;
+  const empty = elements.folderCoverGalleryEmpty;
+  const folderId = elements.folderCoverFolder?.value || "";
+  if (!list || !empty) return;
+
+  if (state.folderCoverGalleryObserver) {
+    state.folderCoverGalleryObserver.disconnect();
+    state.folderCoverGalleryObserver = null;
+  }
+  list.replaceChildren();
+
+  if (!folderId) {
+    empty.hidden = false;
+    empty.textContent = "Elegí una carpeta para ver únicamente sus fotografías.";
+    return;
+  }
+
+  const photos = sortMemories(state.memories.filter((memory) =>
+    memory.mediaType === "image" && memory.driveFileId &&
+    (folderId === "__unassigned__" ? !memory.folderId : memory.folderId === folderId)
+  ));
+
+  if (!photos.length) {
+    empty.hidden = false;
+    empty.textContent = "Esta carpeta no tiene fotografías disponibles para usar como portada.";
+    return;
+  }
+
+  empty.hidden = true;
+  const selectedId = elements.folderCoverMemory?.value || "";
+  const pendingLoads = [];
+
+  photos.forEach((memory) => {
+    const button = makeElement("button", `folder-cover-gallery-item${selectedId === memory.id ? " is-selected" : ""}`);
+    button.type = "button";
+    button.dataset.memoryId = memory.id;
+    button.setAttribute("aria-pressed", String(selectedId === memory.id));
+    button.setAttribute("aria-label", `Usar ${memory.fileName || memory.description || "fotografía"} como portada`);
+
+    const thumbnail = document.createElement("img");
+    thumbnail.className = "folder-cover-gallery-thumbnail";
+    thumbnail.alt = "";
+    thumbnail.loading = "lazy";
+    thumbnail.decoding = "async";
+    const immediateUrl = memory.thumbnailUrl || memory.optimizedUrl || memory.originalUrl || memory.fileUrl || "";
+    if (immediateUrl) thumbnail.src = immediateUrl;
+    else thumbnail.dataset.loadMemoryId = memory.id;
+
+    const name = makeElement("span", "folder-cover-gallery-name", memory.fileName || memory.description || "Fotografía sin título");
+    const date = makeElement("small", "folder-cover-gallery-date", memory.memoryDate || "");
+    const text = makeElement("span", "folder-cover-gallery-text");
+    text.append(name);
+    if (date.textContent) text.append(date);
+    button.append(thumbnail, text);
+
+    button.addEventListener("click", () => selectExistingFolderCover(memory));
+    list.append(button);
+
+    if (!immediateUrl) pendingLoads.push({ button, thumbnail, memory });
+  });
+
+  const loadThumbnail = ({ button, thumbnail, memory }) => {
+    if (!button.isConnected || thumbnail.dataset.loading === "true") return;
+    thumbnail.dataset.loading = "true";
+    void ensurePhotoViewerPreview(memory).then((url) => {
+      if (url && thumbnail.isConnected) thumbnail.src = url;
+    }).catch((error) => {
+      console.warn("No se pudo cargar la miniatura del selector de portadas:", error);
+    }).finally(() => {
+      delete thumbnail.dataset.loading;
+    });
+  };
+
+  if ("IntersectionObserver" in window) {
+    state.folderCoverGalleryObserver = new IntersectionObserver((entries, observer) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const target = entry.target;
+        observer.unobserve(target);
+        const item = pendingLoads.find((candidate) => candidate.thumbnail === target);
+        if (item) loadThumbnail(item);
+      });
+    }, { root: list, rootMargin: "100px" });
+    pendingLoads.forEach(({ thumbnail }) => state.folderCoverGalleryObserver.observe(thumbnail));
+  } else {
+    pendingLoads.slice(0, 12).forEach(loadThumbnail);
+  }
+}
+
+function addFolderCoverMemoryOption(memory) {
+  const select = elements.folderCoverMemory;
+  if (!select || !memory) return;
+  let option = [...select.options].find((item) => item.value === memory.id);
+  if (!option) {
+    option = new Option(`Foto de la galería: ${memory.fileName || memory.description || "Fotografía"}`, memory.id);
+    select.add(option);
+  }
+  select.value = memory.id;
+}
+
+async function showExistingMemoryCoverPreview(memory, { resetPosition = true } = {}) {
+  if (!memory) return;
+  const selectedId = memory.id;
+  if (resetPosition) resetFolderCoverPosition();
+  const immediateUrl = memory.thumbnailUrl || memory.optimizedUrl || memory.originalUrl || memory.fileUrl || "";
+  if (immediateUrl) showFolderCoverPreview(immediateUrl, memory.fileName || memory.description || "Fotografía seleccionada");
+  else {
+    if (elements.folderCoverPreview) elements.folderCoverPreview.hidden = false;
+    if (elements.folderCoverFileName) elements.folderCoverFileName.textContent = "Cargando vista previa…";
+  }
+  try {
+    const url = await ensurePhotoViewerPreview(memory);
+    if (url && elements.folderCoverMemory?.value === selectedId) {
+      showFolderCoverPreview(url, memory.fileName || memory.description || "Fotografía seleccionada");
+    }
+  } catch (error) {
+    console.warn("No se pudo preparar la vista previa de portada:", error);
+    if (elements.folderCoverMemory?.value === selectedId && elements.folderCoverFileName) {
+      elements.folderCoverFileName.textContent = "No se pudo cargar la vista previa";
+    }
+  }
+}
+
+async function showStoredFolderCoverPreview() {
+  const folderId = state.editingFolderId;
+  if (!folderId) return;
+  const folder = state.folders.find((item) => item.id === folderId);
+  if (!folder?.coverDriveFileId) return;
+  const cached = state.folderCoverDataUrls.get(folderId);
+  if (cached) {
+    showFolderCoverPreview(cached, "Portada personalizada actual");
+    return;
+  }
+  if (elements.folderCoverPreview) elements.folderCoverPreview.hidden = false;
+  if (elements.folderCoverFileName) elements.folderCoverFileName.textContent = "Cargando portada actual…";
+  try {
+    const result = await callDriveBridge("get-folder-cover", { folderId });
+    if (result?.dataUrl && elements.folderCoverMemory?.value === "__stored__") {
+      state.folderCoverDataUrls.set(folderId, result.dataUrl);
+      showFolderCoverPreview(result.dataUrl, "Portada personalizada actual");
+    }
+  } catch (error) {
+    console.warn("No se pudo cargar la portada actual para recortarla:", error);
+    if (elements.folderCoverMemory?.value === "__stored__" && elements.folderCoverFileName) {
+      elements.folderCoverFileName.textContent = "No se pudo cargar la portada actual";
+    }
+  }
+}
+
 function restoreFolderCoverSelectionAfterPickerCancel() {
   if (!elements.folderCoverMemory) return;
   const previous = state.previousFolderCoverSelection || "";
@@ -2881,6 +3097,14 @@ function restoreFolderCoverSelectionAfterPickerCancel() {
   state.lastFolderCoverSelection = previous;
   state.previousFolderCoverSelection = "";
   updateFolderIconControl();
+  if (previous === "__stored__") void showStoredFolderCoverPreview();
+  else if (previous && !["__device__"].includes(previous)) {
+    const memory = state.memories.find((item) => item.id === previous);
+    if (memory) void showExistingMemoryCoverPreview(memory, { resetPosition: false });
+  } else if (!previous) {
+    clearPendingFolderCover();
+    setFolderCoverGalleryOpen(false);
+  }
 }
 
 function refreshFolderCoverOptions() {
@@ -2888,10 +3112,9 @@ function refreshFolderCoverOptions() {
   if (!select) return;
 
   const currentFolder = state.folders.find((folder) => folder.id === state.editingFolderId);
-  const oldSelection = select.value || "";
   const selected = state.pendingFolderCoverFile
     ? "__device__"
-    : (oldSelection || (currentFolder?.coverDriveFileId ? "__stored__" : currentFolder?.coverMemoryId || ""));
+    : (currentFolder?.coverDriveFileId ? "__stored__" : (currentFolder?.coverMemoryId || ""));
 
   select.replaceChildren();
   select.add(new Option(`Usar icono seleccionado: ${elements.folderIcon?.value || "🖼️"}`, ""));
@@ -2899,22 +3122,20 @@ function refreshFolderCoverOptions() {
   if (currentFolder?.coverDriveFileId) {
     select.add(new Option("Mantener foto personalizada actual", "__stored__"));
   }
-
-  const photos = sortMemories(state.memories.filter((memory) => memory.mediaType === "image" && memory.driveFileId));
-  if (photos.length) {
-    const group = document.createElement("optgroup");
-    group.label = "Elegir una foto ya guardada";
-    photos.forEach((memory) => {
-      const label = memory.fileName || memory.description || "Fotografía sin título";
-      group.append(new Option(label, memory.id));
-    });
-    select.append(group);
+  if (currentFolder?.coverMemoryId) {
+    const currentMemory = state.memories.find((memory) => memory.id === currentFolder.coverMemoryId);
+    if (currentMemory) addFolderCoverMemoryOption(currentMemory);
   }
 
-  if ([...select.options].some((option) => option.value === selected)) select.value = selected;
-  else select.value = "";
+  select.value = selected;
   state.lastFolderCoverSelection = select.value;
   updateFolderIconControl();
+
+  if (elements.folderCoverFolder) {
+    elements.folderCoverFolder.value = "";
+    refreshFolderCoverGalleryFolders();
+  }
+  setFolderCoverGalleryOpen(Boolean(currentFolder?.coverMemoryId));
 }
 
 function resetFolderForm() {
@@ -2923,10 +3144,14 @@ function resetFolderForm() {
   state.editingFolderId = null;
   state.previousFolderCoverSelection = "";
   state.lastFolderCoverSelection = "";
+  resetFolderCoverPosition();
   if (elements.folderIcon) elements.folderIcon.value = "🖼️";
   if (elements.folderIcon) elements.folderIcon.disabled = false;
   if (elements.folderColor) elements.folderColor.value = "";
   if (elements.folderCoverMemory) elements.folderCoverMemory.value = "";
+  if (elements.folderCoverFolder) elements.folderCoverFolder.value = "";
+  if (elements.folderCoverGalleryList) elements.folderCoverGalleryList.replaceChildren();
+  setFolderCoverGalleryOpen(false);
   if (elements.folderSubmitButton) elements.folderSubmitButton.textContent = "Crear carpeta";
   if (elements.folderAppearanceDetails) elements.folderAppearanceDetails.open = false;
   updateFolderCoverOptionLabel();
@@ -2947,16 +3172,79 @@ function editFolderAppearance(folderId) {
   elements.folderTitle.value = folder.title || "";
   if (elements.folderIcon) elements.folderIcon.value = folder.icon || "🖼️";
   if (elements.folderColor) elements.folderColor.value = folder.color || "";
+  setFolderCoverPosition(folder.coverPositionX ?? 50, folder.coverPositionY ?? 50);
   refreshFolderCoverOptions();
   if (elements.folderCoverMemory) {
     elements.folderCoverMemory.value = folder.coverDriveFileId ? "__stored__" : (folder.coverMemoryId || "");
     state.lastFolderCoverSelection = elements.folderCoverMemory.value;
   }
   updateFolderIconControl();
+  if (folder.coverMemoryId) {
+    const memory = state.memories.find((item) => item.id === folder.coverMemoryId);
+    if (memory) void showExistingMemoryCoverPreview(memory, { resetPosition: false });
+  } else if (folder.coverDriveFileId) {
+    void showStoredFolderCoverPreview();
+  }
   if (elements.folderSubmitButton) elements.folderSubmitButton.textContent = "Guardar personalización";
   if (elements.folderAppearanceDetails) elements.folderAppearanceDetails.open = true;
   setMessage(elements.folderFormMessage, `Personalizando «${folder.title}». Podés cambiar también su nombre.`, "");
   setFolderFormOpen(true, true);
+}
+
+function selectExistingFolderCover(memory) {
+  if (!memory || memory.mediaType !== "image" || !memory.driveFileId) return;
+  clearPendingFolderCover();
+  addFolderCoverMemoryOption(memory);
+  if (elements.folderCoverMemory) elements.folderCoverMemory.value = memory.id;
+  state.lastFolderCoverSelection = memory.id;
+  state.folderCoverPositionX = 50;
+  state.folderCoverPositionY = 50;
+  updateFolderIconControl();
+  renderFolderCoverGallery();
+  void showExistingMemoryCoverPreview(memory);
+}
+
+function handleFolderCoverCropPointerDown(event) {
+  if (event.button !== undefined && event.button !== 0) return;
+  const image = elements.folderCoverPreviewImage;
+  const stage = elements.folderCoverCropper;
+  if (!image?.complete || !image.naturalWidth || !stage) return;
+
+  const rect = stage.getBoundingClientRect();
+  const scale = Math.max(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+  const overflowX = Math.max(0, image.naturalWidth * scale - rect.width);
+  const overflowY = Math.max(0, image.naturalHeight * scale - rect.height);
+  if (overflowX < 1 && overflowY < 1) return;
+
+  state.folderCoverDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    positionX: state.folderCoverPositionX,
+    positionY: state.folderCoverPositionY,
+    overflowX,
+    overflowY,
+  };
+  stage.classList.add("is-dragging");
+  stage.setPointerCapture?.(event.pointerId);
+  event.preventDefault();
+}
+
+function handleFolderCoverCropPointerMove(event) {
+  const drag = state.folderCoverDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  const deltaX = event.clientX - drag.startX;
+  const deltaY = event.clientY - drag.startY;
+  const nextX = drag.overflowX > 0 ? drag.positionX - (deltaX / drag.overflowX) * 100 : drag.positionX;
+  const nextY = drag.overflowY > 0 ? drag.positionY - (deltaY / drag.overflowY) * 100 : drag.positionY;
+  setFolderCoverPosition(nextX, nextY);
+  event.preventDefault();
+}
+
+function finishFolderCoverCropPointer(event) {
+  if (state.folderCoverDrag?.pointerId !== event.pointerId) return;
+  state.folderCoverDrag = null;
+  elements.folderCoverCropper?.classList.remove("is-dragging");
 }
 
 async function createFolderCoverPayload(file) {
@@ -3087,6 +3375,8 @@ async function createFolder(event) {
         color: folder.color || appearance.color,
         coverMemoryId: folder.coverMemoryId || appearance.coverMemoryId,
         coverDriveFileId: folder.coverDriveFileId || "",
+        coverPositionX: Number(folder.coverPositionX ?? appearance.coverPositionX ?? 50),
+        coverPositionY: Number(folder.coverPositionY ?? appearance.coverPositionY ?? 50),
       });
       savedFolderId = folder.id;
       state.folderCoverDataUrls.delete(folder.id);
@@ -3138,10 +3428,39 @@ function handleFolderCoverSelectionChange() {
   clearPendingFolderCover();
   state.lastFolderCoverSelection = selection;
   updateFolderIconControl();
+
+  if (!selection) {
+    resetFolderCoverPosition();
+    setFolderCoverGalleryOpen(false);
+    return;
+  }
+  if (selection === "__stored__") {
+    const folder = state.folders.find((item) => item.id === state.editingFolderId);
+    setFolderCoverPosition(folder?.coverPositionX ?? 50, folder?.coverPositionY ?? 50);
+    setFolderCoverGalleryOpen(false);
+    void showStoredFolderCoverPreview();
+    return;
+  }
+
+  const memory = state.memories.find((item) => item.id === selection);
+  if (memory) {
+    setFolderCoverGalleryOpen(true);
+    refreshFolderCoverGalleryFolders();
+    const targetFolder = memory.folderId || "__unassigned__";
+    if (elements.folderCoverFolder) elements.folderCoverFolder.value = targetFolder;
+    renderFolderCoverGallery();
+    void showExistingMemoryCoverPreview(memory);
+  }
 }
 
 elements.folderCoverMemory?.addEventListener("change", handleFolderCoverSelectionChange);
 elements.folderIcon?.addEventListener("change", updateFolderCoverOptionLabel);
+elements.folderCoverGalleryToggle?.addEventListener("click", () => {
+  const open = elements.folderCoverGallery?.hidden !== false;
+  setFolderCoverGalleryOpen(open);
+});
+elements.folderCoverFolder?.addEventListener("change", renderFolderCoverGallery);
+
 elements.folderCoverFile?.addEventListener("change", () => {
   const file = elements.folderCoverFile.files?.[0];
   if (!file) {
@@ -3161,20 +3480,33 @@ elements.folderCoverFile?.addEventListener("change", () => {
   clearPendingFolderCover();
   state.pendingFolderCoverFile = file;
   state.pendingFolderCoverPreviewUrl = URL.createObjectURL(file);
-  if (elements.folderCoverPreviewImage) elements.folderCoverPreviewImage.src = state.pendingFolderCoverPreviewUrl;
-  if (elements.folderCoverFileName) elements.folderCoverFileName.textContent = file.name;
-  if (elements.folderCoverPreview) elements.folderCoverPreview.hidden = false;
   if (elements.folderCoverMemory) elements.folderCoverMemory.value = "__device__";
   state.lastFolderCoverSelection = "__device__";
+  resetFolderCoverPosition();
+  setFolderCoverGalleryOpen(false);
+  showFolderCoverPreview(state.pendingFolderCoverPreviewUrl, file.name);
   updateFolderIconControl();
-  setMessage(elements.folderFormMessage, "Foto de portada seleccionada. Se optimizará al guardar.", "");
+  setMessage(elements.folderFormMessage, "Foto de portada seleccionada. Arrastrá la imagen para ajustar el encuadre.", "");
 });
+
 elements.folderCoverFile?.addEventListener("cancel", restoreFolderCoverSelectionAfterPickerCancel);
 elements.folderCoverClear?.addEventListener("click", () => {
   clearPendingFolderCover();
   if (elements.folderCoverMemory) elements.folderCoverMemory.value = "";
   state.lastFolderCoverSelection = "";
+  resetFolderCoverPosition();
+  setFolderCoverGalleryOpen(false);
   updateFolderIconControl();
+});
+
+elements.folderCoverResetPosition?.addEventListener("click", resetFolderCoverPosition);
+elements.folderCoverCropper?.addEventListener("pointerdown", handleFolderCoverCropPointerDown);
+elements.folderCoverCropper?.addEventListener("pointermove", handleFolderCoverCropPointerMove);
+elements.folderCoverCropper?.addEventListener("pointerup", finishFolderCoverCropPointer);
+elements.folderCoverCropper?.addEventListener("pointercancel", finishFolderCoverCropPointer);
+elements.folderCoverCropper?.addEventListener("lostpointercapture", () => {
+  state.folderCoverDrag = null;
+  elements.folderCoverCropper?.classList.remove("is-dragging");
 });
 
 elements.folderForm?.addEventListener("submit", createFolder);
@@ -3369,6 +3701,7 @@ function createFolderCover(folder) {
       image.className = "folder-card-cover-image";
       image.alt = "";
       image.loading = "lazy";
+      image.style.objectPosition = `${folder.coverPositionX ?? 50}% ${folder.coverPositionY ?? 50}%`;
       image.src = cachedDataUrl;
       cover.replaceChildren(image);
       return cover;
@@ -3395,6 +3728,7 @@ function createFolderCover(folder) {
       image.className = "folder-card-cover-image";
       image.alt = "";
       image.loading = "lazy";
+      image.style.objectPosition = `${folder.coverPositionX ?? 50}% ${folder.coverPositionY ?? 50}%`;
       image.src = url;
       image.addEventListener("error", () => {
         image.remove();
@@ -3413,6 +3747,7 @@ function createFolderCover(folder) {
   image.className = "folder-card-cover-image";
   image.alt = "";
   image.loading = "lazy";
+  image.style.objectPosition = `${folder.coverPositionX ?? 50}% ${folder.coverPositionY ?? 50}%`;
   const immediateUrl = memory.thumbnailUrl || memory.optimizedUrl || memory.originalUrl || memory.fileUrl || "";
   if (immediateUrl) image.src = immediateUrl;
   image.addEventListener("error", () => {

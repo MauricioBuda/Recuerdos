@@ -92,7 +92,9 @@ function apiGetData(idToken) {
         icon: String(folder.icon || "🖼️"),
         color: String(folder.color || ""),
         coverMemoryId: String(folder.coverMemoryId || ""),
-        coverDriveFileId: String(folder.coverDriveFileId || "")
+        coverDriveFileId: String(folder.coverDriveFileId || ""),
+        coverPositionX: normalizarPosicionPortada_(folder.coverPositionX, 50),
+        coverPositionY: normalizarPosicionPortada_(folder.coverPositionY, 50)
       };
     }),
     memories: datos.memories.map(function (recuerdo) {
@@ -117,12 +119,31 @@ function apiGetData(idToken) {
   };
 }
 
+function normalizarPosicionPortada_(valor, valorPredeterminado) {
+  if (valor === null || valor === undefined || String(valor).trim() === "") return valorPredeterminado;
+  const numero = Number(valor);
+  if (!Number.isFinite(numero)) return valorPredeterminado;
+  return Math.max(0, Math.min(100, numero));
+}
+
 function normalizarAparienciaCarpeta_(datos, entrada, carpetaExistente) {
   entrada = entrada || {};
   const icon = String(entrada.icon || "🖼️").trim().slice(0, 16) || "🖼️";
   const color = String(entrada.color || "").trim();
   const coverMemoryId = String(entrada.coverMemoryId || "").trim();
   const coverDriveFileId = String(entrada.coverDriveFileId || "").trim();
+  const posicionXAnterior = carpetaExistente && carpetaExistente.coverPositionX !== undefined
+    ? carpetaExistente.coverPositionX
+    : 50;
+  const posicionYAnterior = carpetaExistente && carpetaExistente.coverPositionY !== undefined
+    ? carpetaExistente.coverPositionY
+    : 50;
+  const coverPositionX = entrada.coverPositionX === undefined
+    ? normalizarPosicionPortada_(posicionXAnterior, 50)
+    : normalizarPosicionPortada_(entrada.coverPositionX, 50);
+  const coverPositionY = entrada.coverPositionY === undefined
+    ? normalizarPosicionPortada_(posicionYAnterior, 50)
+    : normalizarPosicionPortada_(entrada.coverPositionY, 50);
 
   if (color && !/^#[0-9a-f]{6}$/i.test(color)) {
     throw new Error("El color de la carpeta no tiene un formato válido.");
@@ -152,7 +173,9 @@ function normalizarAparienciaCarpeta_(datos, entrada, carpetaExistente) {
     icon: icon,
     color: color,
     coverMemoryId: coverMemoryId,
-    coverDriveFileId: coverDriveFileId
+    coverDriveFileId: coverDriveFileId,
+    coverPositionX: coverPositionX,
+    coverPositionY: coverPositionY
   };
 }
 
@@ -209,7 +232,9 @@ function apiSaveFolder(idToken, entrada) {
         icon: apariencia.icon,
         color: apariencia.color,
         coverMemoryId: apariencia.coverMemoryId,
-        coverDriveFileId: archivoPortada ? archivoPortada.getId() : ""
+        coverDriveFileId: archivoPortada ? archivoPortada.getId() : "",
+        coverPositionX: apariencia.coverPositionX,
+        coverPositionY: apariencia.coverPositionY
       };
       datos.folders.push(folder);
       try {
@@ -258,6 +283,8 @@ function apiUpdateFolder(idToken, entrada) {
       folder.coverDriveFileId = archivoPortadaNuevo
         ? archivoPortadaNuevo.getId()
         : apariencia.coverDriveFileId;
+      folder.coverPositionX = apariencia.coverPositionX;
+      folder.coverPositionY = apariencia.coverPositionY;
       folder.updatedAt = new Date().toISOString();
       try {
         escribirDatos_(datos);
@@ -276,7 +303,9 @@ function apiUpdateFolder(idToken, entrada) {
         icon: folder.icon,
         color: folder.color,
         coverMemoryId: folder.coverMemoryId,
-        coverDriveFileId: folder.coverDriveFileId
+        coverDriveFileId: folder.coverDriveFileId,
+        coverPositionX: folder.coverPositionX,
+        coverPositionY: folder.coverPositionY
       };
     } catch (error) {
       if (archivoPortadaNuevo) {

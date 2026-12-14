@@ -1,0 +1,6 @@
+Proyecto: Nuestros recuerdos
+Base de desarrollo: recuerdos-personalizacion-carpetas-y-carga-global.zip
+Actualización: selector de fotos existentes por carpeta con miniaturas pequeñas; lista de fotografías limitada a la carpeta elegida y carga progresiva de miniaturas; vista previa de portada con arrastre por mouse o dedo; posición focal X/Y persistida en datos_recuerdos.json y usada por las tarjetas.
+Compatibilidad: carpetas antiguas sin posición guardada utilizan el centro (50%, 50%). No se modifica ni recorta el archivo original.
+Conservado: selección múltiple, personalización de carpetas, cola de subida, carga global, visor y navegación, iconos SVG de Descargar/Compartir y responsive móvil confirmado.
+Producción: sin modificar. Actualizar solamente Apps Script de pruebas para comprobar la persistencia de coverPositionX y coverPositionY.
