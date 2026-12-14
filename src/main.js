@@ -3813,18 +3813,28 @@ function createFolderActionButton(kind, label, onClick) {
   return button;
 }
 
-function createFolderOpenButton(folder, count, fallbackTitle = "") {
+function createFolderOpenButton(folder, fallbackTitle = "") {
+  const title = folder.title || fallbackTitle;
   const openButton = makeElement("button", "folder-card-open");
   openButton.type = "button";
   openButton.setAttribute("aria-pressed", String(state.activeFolderId === folder.id));
-  openButton.setAttribute("aria-label", `Abrir ${folder.title || fallbackTitle}`);
-  openButton.append(
-    createFolderCover(folder),
-    makeElement("strong", "folder-card-title", folder.title || fallbackTitle),
-    makeElement("span", "folder-card-meta", `${count} ${count === 1 ? "archivo" : "archivos"}`),
-  );
+  openButton.setAttribute("aria-label", `Abrir ${title}`);
+  openButton.append(createFolderCover(folder));
   openButton.addEventListener("click", () => openFolder(folder.id));
   return openButton;
+}
+
+function createFolderInfoButton(folder, count, fallbackTitle = "") {
+  const title = folder.title || fallbackTitle;
+  const infoButton = makeElement("button", "folder-card-info");
+  infoButton.type = "button";
+  infoButton.setAttribute("aria-label", `Abrir ${title}. ${count} ${count === 1 ? "archivo" : "archivos"}`);
+  infoButton.append(
+    makeElement("strong", "folder-card-title", title),
+    makeElement("span", "folder-card-meta", `${count} ${count === 1 ? "archivo" : "archivos"}`),
+  );
+  infoButton.addEventListener("click", () => openFolder(folder.id));
+  return infoButton;
 }
 
 function renderFolders() {
@@ -3855,11 +3865,14 @@ function renderFolders() {
     const unorganizedFolder = { id: "unorganized", title: "Archivos sin carpeta asignada", icon: "🖼️" };
     const card = makeElement("article", `folder-card folder-card-special${state.activeFolderId === "unorganized" ? " is-active" : ""}`);
     card.dataset.folderId = "unorganized";
-    const openButton = createFolderOpenButton(unorganizedFolder, unorganizedCount);
+    const openButton = createFolderOpenButton(unorganizedFolder);
+    const detailsRow = makeElement("div", "folder-card-details-row");
+    const infoButton = createFolderInfoButton(unorganizedFolder, unorganizedCount);
     const actions = makeElement("div", "folder-card-actions");
     const shareButton = createFolderActionButton("share", "Compartir archivos sin carpeta asignada", () => shareFolderLink("unorganized"));
     actions.append(shareButton);
-    card.append(openButton, actions);
+    detailsRow.append(infoButton, actions);
+    card.append(openButton, detailsRow);
     elements.foldersGrid.append(card);
   }
 
@@ -3872,14 +3885,16 @@ function renderFolders() {
       card.style.color = getFolderCardForeground(folder.color);
       card.classList.add("has-custom-color");
     }
-    const openButton = createFolderOpenButton(folder, count);
-
+    const openButton = createFolderOpenButton(folder);
+    const detailsRow = makeElement("div", "folder-card-details-row");
+    const infoButton = createFolderInfoButton(folder, count);
     const actions = makeElement("div", "folder-card-actions");
     const shareButton = createFolderActionButton("share", `Compartir la carpeta ${folder.title}`, () => shareFolderLink(folder.id, folder.title));
     const customizeButton = createFolderActionButton("edit", `Personalizar la carpeta ${folder.title}`, () => editFolderAppearance(folder.id));
     const deleteButton = createFolderActionButton("delete", `Eliminar la carpeta ${folder.title}`, () => deleteFolder(folder.id));
     actions.append(shareButton, customizeButton, deleteButton);
-    card.append(openButton, actions);
+    detailsRow.append(infoButton, actions);
+    card.append(openButton, detailsRow);
     elements.foldersGrid.append(card);
   });
 
