@@ -179,6 +179,9 @@ const elements = {
   photoViewerImageFrame: $("#photo-viewer-image-frame"),
 
   photoViewerCaption: $("#photo-viewer-caption"),
+  photoViewerDescriptionArea: $("#photo-viewer-description-area"),
+  photoViewerDescription: $("#photo-viewer-description"),
+  photoViewerGeneralDescription: $("#photo-viewer-general-description"),
 
   photoDownloadButton: $("#photo-download"),
 
@@ -1408,6 +1411,67 @@ function getOptimizedCacheKey(memory, optimizedFileId = memory.optimizedDriveFil
   return `optimized:${memory.driveFileId}:${optimizedFileId || "local"}`;
 }
 
+// Obtiene una vista previa liviana para el visor y comparte solicitudes simultáneas
+// entre la tarjeta, la precarga vecina y la navegación por deslizamiento.
+const photoViewerPreviewPromises = new Map();
+
+async function ensurePhotoViewerPreview(memory) {
+  if (!memory?.driveFileId) return "";
+
+  const existingUrl = memory.thumbnailUrl || memory.optimizedUrl || memory.originalUrl || memory.fileUrl || "";
+  if (existingUrl) return existingUrl;
+
+  const pending = photoViewerPreviewPromises.get(memory.id);
+  if (pending) return pending;
+
+  const promise = (async () => {
+    let cachedThumbnail = await getCachedImageObjectUrl(getThumbnailCacheKey(memory));
+    if (cachedThumbnail) {
+      memory.thumbnailUrl = cachedThumbnail;
+      return cachedThumbnail;
+    }
+
+    if (memory.optimizedDriveFileId) {
+      const cachedOptimized = await getCachedImageObjectUrl(getOptimizedCacheKey(memory));
+      if (cachedOptimized) {
+        memory.optimizedUrl = cachedOptimized;
+        return cachedOptimized;
+      }
+    }
+
+    const thumbnail = await callDriveBridge("get-thumbnail", { fileId: memory.driveFileId });
+    if (thumbnail?.available === true && thumbnail.dataUrl) {
+      const thumbnailBlob = await dataUrlToBlob(thumbnail.dataUrl);
+      const current = state.memories.find((item) => item.id === memory.id) || memory;
+      const thumbnailUrl = await cacheImageBlobAndGetUrl(getThumbnailCacheKey(current), thumbnailBlob);
+      current.thumbnailUrl = thumbnailUrl;
+      return thumbnailUrl;
+    }
+
+    // Respaldo para formatos o archivos en los que Drive no entrega miniatura.
+    if (memory.optimizedDriveFileId) {
+      const optimized = await callDriveBridge("get-optimized-media", { fileId: memory.driveFileId });
+      if (optimized?.dataUrl) {
+        const optimizedBlob = await dataUrlToBlob(optimized.dataUrl);
+        const current = state.memories.find((item) => item.id === memory.id) || memory;
+        const optimizedUrl = await cacheImageBlobAndGetUrl(getOptimizedCacheKey(current), optimizedBlob);
+        current.optimizedUrl = optimizedUrl;
+        return optimizedUrl;
+      }
+    }
+
+    return "";
+  })();
+
+  photoViewerPreviewPromises.set(memory.id, promise);
+  try {
+    return await promise;
+  } finally {
+    if (photoViewerPreviewPromises.get(memory.id) === promise) {
+      photoViewerPreviewPromises.delete(memory.id);
+    }
+  }
+}
 
 
 function getMediaType(file) {
@@ -3491,6 +3555,7 @@ function startPhotoViewerLoadingMessages() {
 
 function updatePhotoZoom(nextZoom) {
   photoZoom = Math.min(MAX_PHOTO_ZOOM, Math.max(MIN_PHOTO_ZOOM, nextZoom));
+  elements.photoViewerDialog?.classList.toggle("is-zoomed", photoZoom > MIN_PHOTO_ZOOM + 0.001);
 
   const image = elements.photoViewerImage;
   const imageFrame = elements.photoViewerImageFrame;
@@ -3548,6 +3613,74 @@ let photoViewerCurrentMemoryId = "";
 let photoViewerOriginalDisplayed = false;
 let photoViewerOriginalAttempted = false;
 let photoViewerOriginalLoadPromise = null;
+let photoViewerNavigationMemories = [];
+let photoViewerCurrentIndex = -1;
+let photoViewerSwipeStart = null;
+const PHOTO_VIEWER_SWIPE_THRESHOLD = 52;
+
+function buildPhotoViewerNavigationList(memory) {
+  const folderId = memory.folderId || "";
+  const photos = sortMemories(state.memories.filter((item) =>
+    item.mediaType === "image" && (item.folderId || "") === folderId
+  ));
+
+  if (!photos.some((item) => item.id === memory.id)) {
+    photos.push(memory);
+    return sortMemories(photos);
+  }
+
+  return photos;
+}
+
+function prefetchAdjacentPhotoViewerPreviews() {
+  if (photoViewerCurrentIndex < 0 || !photoViewerNavigationMemories.length) return;
+
+  [-1, 1].forEach((offset) => {
+    const adjacent = photoViewerNavigationMemories[photoViewerCurrentIndex + offset];
+    if (adjacent) {
+      void ensurePhotoViewerPreview(adjacent).catch((error) => {
+        console.warn(`No se pudo precargar la vista previa de ${adjacent.fileName || adjacent.id}:`, error);
+      });
+    }
+  });
+}
+
+function navigatePhotoViewer(direction) {
+  if (!elements.photoViewerDialog?.open || photoZoom > MIN_PHOTO_ZOOM + 0.001) return;
+
+  const nextIndex = photoViewerCurrentIndex + direction;
+  if (nextIndex < 0 || nextIndex >= photoViewerNavigationMemories.length) return;
+
+  const nextMemory = photoViewerNavigationMemories[nextIndex];
+  if (!nextMemory || nextMemory.id === photoViewerCurrentMemoryId) return;
+  void openPhotoViewer(nextMemory, { preserveNavigation: true });
+}
+
+function handlePhotoViewerPointerDown(event) {
+  if (!elements.photoViewerDialog?.open || photoZoom > MIN_PHOTO_ZOOM + 0.001) return;
+  if (event.pointerType !== "touch" || event.isPrimary === false) return;
+
+  photoViewerSwipeStart = {
+    pointerId: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+  };
+}
+
+function handlePhotoViewerPointerUp(event) {
+  const start = photoViewerSwipeStart;
+  photoViewerSwipeStart = null;
+  if (!start || start.pointerId !== event.pointerId) return;
+  if (!elements.photoViewerDialog?.open || photoZoom > MIN_PHOTO_ZOOM + 0.001) return;
+
+  const deltaX = event.clientX - start.x;
+  const deltaY = event.clientY - start.y;
+  if (Math.abs(deltaX) < PHOTO_VIEWER_SWIPE_THRESHOLD) return;
+  if (Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return;
+
+  // Deslizar hacia la izquierda avanza; hacia la derecha retrocede.
+  navigatePhotoViewer(deltaX < 0 ? 1 : -1);
+}
 
 function setPhotoViewerQualityLoading(visible) {
   if (elements.photoViewerQualitySpinner) elements.photoViewerQualitySpinner.hidden = !visible;
@@ -3677,8 +3810,17 @@ async function loadOriginalPhotoForCurrentViewer() {
   return photoViewerOriginalLoadPromise;
 }
 
-async function openPhotoViewer(memory) {
+async function openPhotoViewer(memory, { preserveNavigation = false } = {}) {
   if (!elements.photoViewerDialog || !elements.photoViewerImage || !memory?.driveFileId) return;
+
+  if (!preserveNavigation || !photoViewerNavigationMemories.length) {
+    photoViewerNavigationMemories = buildPhotoViewerNavigationList(memory);
+  }
+  photoViewerCurrentIndex = photoViewerNavigationMemories.findIndex((item) => item.id === memory.id);
+  if (photoViewerCurrentIndex < 0) {
+    photoViewerNavigationMemories = buildPhotoViewerNavigationList(memory);
+    photoViewerCurrentIndex = photoViewerNavigationMemories.findIndex((item) => item.id === memory.id);
+  }
 
   const requestNumber = ++photoViewerRequestNumber;
   const image = elements.photoViewerImage;
@@ -3703,9 +3845,25 @@ async function openPhotoViewer(memory) {
     elements.photoViewerStatus.textContent = "";
   }
 
-  image.alt = memory.description || memory.generalDescription || memory.fileName || "Foto ampliada";
-  if (elements.photoViewerCaption) {
-    elements.photoViewerCaption.textContent = memory.description || memory.generalDescription || memory.fileName || "Foto";
+  const photoTitle = memory.fileName || "Recuerdo sin título";
+  const individualDescription = String(memory.description || "").trim();
+  const generalDescription = String(memory.generalDescription || "").trim();
+
+  image.alt = [photoTitle, individualDescription, generalDescription].filter(Boolean).join(". ") || "Foto ampliada";
+  if (elements.photoViewerCaption) elements.photoViewerCaption.textContent = photoTitle;
+  if (elements.photoViewerDescription) {
+    elements.photoViewerDescription.textContent = individualDescription;
+    elements.photoViewerDescription.hidden = !individualDescription;
+  }
+  if (elements.photoViewerGeneralDescription) {
+    const showGeneralDescription = Boolean(generalDescription && generalDescription !== individualDescription);
+    elements.photoViewerGeneralDescription.textContent = showGeneralDescription
+      ? `Descripción general: ${generalDescription}`
+      : "";
+    elements.photoViewerGeneralDescription.hidden = !showGeneralDescription;
+  }
+  if (elements.photoViewerDescriptionArea) {
+    elements.photoViewerDescriptionArea.hidden = !(individualDescription || (generalDescription && generalDescription !== individualDescription));
   }
   if (elements.photoViewerStage) {
     elements.photoViewerStage.scrollTop = 0;
@@ -3718,13 +3876,11 @@ async function openPhotoViewer(memory) {
   if (!dialog.open) return;
   updatePhotoZoom(1);
 
+  // La precarga de las fotos vecinas comienza sin esperar a la versión de alta resolución.
+  prefetchAdjacentPhotoViewerPreviews();
+
   try {
-    let previewUrl = memory.thumbnailUrl || memory.optimizedUrl ||
-      (memory.optimizedDriveFileId ? "" : (memory.originalUrl || memory.fileUrl || ""));
-    if (!previewUrl) {
-      previewUrl = await getCachedImageObjectUrl(getThumbnailCacheKey(memory));
-      if (previewUrl) memory.thumbnailUrl = previewUrl;
-    }
+    const previewUrl = await ensurePhotoViewerPreview(memory);
 
     if (requestNumber !== photoViewerRequestNumber || !dialog.open) return;
 
@@ -3815,6 +3971,10 @@ async function openPhotoViewer(memory) {
 function closePhotoViewer() {
   photoViewerRequestNumber += 1;
   photoViewerCurrentMemoryId = "";
+  photoViewerNavigationMemories = [];
+  photoViewerCurrentIndex = -1;
+  photoViewerSwipeStart = null;
+  elements.photoViewerDialog?.classList.remove("is-zoomed");
   photoViewerOriginalDisplayed = false;
   photoViewerOriginalAttempted = false;
   photoViewerOriginalLoadPromise = null;
@@ -3869,6 +4029,10 @@ if (elements.photoViewerDialog) {
   elements.photoViewerDialog.addEventListener("close", () => {
     photoViewerRequestNumber += 1;
     photoViewerCurrentMemoryId = "";
+    photoViewerNavigationMemories = [];
+    photoViewerCurrentIndex = -1;
+    photoViewerSwipeStart = null;
+    elements.photoViewerDialog?.classList.remove("is-zoomed");
     photoViewerOriginalDisplayed = false;
     photoViewerOriginalAttempted = false;
     photoViewerOriginalLoadPromise = null;
@@ -4034,6 +4198,23 @@ elements.photoViewerImage?.addEventListener("wheel", (event) => {
 
 }, { passive: false });
 
+elements.photoViewerStage?.addEventListener("pointerdown", handlePhotoViewerPointerDown);
+window.addEventListener("pointerup", handlePhotoViewerPointerUp);
+window.addEventListener("pointercancel", () => {
+  photoViewerSwipeStart = null;
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!elements.photoViewerDialog?.open || photoZoom > MIN_PHOTO_ZOOM + 0.001) return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key === "ArrowRight") {
+    event.preventDefault();
+    navigatePhotoViewer(1);
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    navigatePhotoViewer(-1);
+  }
+});
 
 
 function createMemoryLoadingPreview(label = "Cargando archivo desde Drive…") {
@@ -4174,29 +4355,16 @@ async function loadDriveMediaForContainer(container) {
     if (!current) return;
 
     if (current.mediaType === "image") {
-      let thumbnailUrl = await getCachedImageObjectUrl(getThumbnailCacheKey(current));
-      if (!thumbnailUrl) {
-        const thumbnail = await callDriveBridge("get-thumbnail", { fileId: current.driveFileId });
-        const latest = state.memories.find((item) => item.id === memoryId);
-        if (!latest) return;
-
-        if (thumbnail && thumbnail.available === true && thumbnail.dataUrl) {
-          const thumbnailBlob = await dataUrlToBlob(thumbnail.dataUrl);
-          thumbnailUrl = await cacheImageBlobAndGetUrl(getThumbnailCacheKey(latest), thumbnailBlob);
-        }
-      }
-
+      let previewUrl = await ensurePhotoViewerPreview(current);
       const latest = state.memories.find((item) => item.id === memoryId);
       if (!latest) return;
 
-      if (thumbnailUrl) {
-        latest.thumbnailUrl = thumbnailUrl;
-      } else if (latest.optimizedDriveFileId) {
+      if (!previewUrl && latest.optimizedDriveFileId) {
         const optimized = await callDriveBridge("get-optimized-media", { fileId: latest.driveFileId });
         if (!optimized?.dataUrl) throw new Error("Drive no devolvió una vista previa optimizada.");
         const optimizedBlob = await dataUrlToBlob(optimized.dataUrl);
         latest.optimizedUrl = await cacheImageBlobAndGetUrl(getOptimizedCacheKey(latest), optimizedBlob);
-      } else {
+      } else if (!previewUrl) {
         // Respaldo para archivos antiguos que no tengan miniatura ni versión optimizada.
         const original = await callDriveBridge("get-media", { fileId: latest.driveFileId });
         const originalBlob = await dataUrlToBlob(original.dataUrl);

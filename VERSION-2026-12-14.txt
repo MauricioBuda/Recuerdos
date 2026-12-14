@@ -1,0 +1,5 @@
+Proyecto: Nuestros recuerdos
+Base de desarrollo: recuerdos-compartir-y-carga-centrada.zip
+Actualización: navegación horizontal/teclado entre fotos de la misma carpeta, precarga inmediata de miniaturas vecinas, título y descripciones en el visor, eliminación del texto de ayuda inferior.
+Cambios visuales conservados: iconos SVG personalizados de Descargar y Compartir; controles responsive en una sola fila, incluida la X.
+Producción: sin modificar.
