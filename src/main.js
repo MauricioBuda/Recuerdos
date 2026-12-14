@@ -53,6 +53,11 @@ const elements = {
 
   folderForm: $("#folder-form"),
   cancelFolderButton: $("#cancel-folder-button"),
+  folderSubmitButton: $("#folder-submit-button"),
+  folderAppearanceDetails: $("#folder-appearance-details"),
+  folderIcon: $("#folder-icon"),
+  folderColor: $("#folder-color"),
+  folderCoverMemory: $("#folder-cover-memory"),
 
   folderTitle: $("#folder-title"),
 
@@ -69,6 +74,16 @@ const elements = {
   activeFolderTitle: $("#active-folder-title"),
 
   showAllMemoriesButton: $("#show-all-memories-button"),
+  toggleMemorySelection: $("#toggle-memory-selection"),
+  memorySelectionToolbar: $("#memory-selection-toolbar"),
+  memorySelectionCount: $("#memory-selection-count"),
+  selectVisibleMemories: $("#select-visible-memories"),
+  bulkMoveFolder: $("#bulk-move-folder"),
+  bulkMoveMemories: $("#bulk-move-memories"),
+  bulkAddFavorites: $("#bulk-add-favorites"),
+  bulkRemoveFavorites: $("#bulk-remove-favorites"),
+  bulkDeleteMemories: $("#bulk-delete-memories"),
+  cancelMemorySelection: $("#cancel-memory-selection"),
 
   photoInput: $("#photo-input"),
 
@@ -179,6 +194,9 @@ const elements = {
   photoViewerImageFrame: $("#photo-viewer-image-frame"),
 
   photoViewerCaption: $("#photo-viewer-caption"),
+  photoViewerPosition: $("#photo-viewer-position"),
+  photoViewerPrevious: $("#photo-viewer-prev"),
+  photoViewerNext: $("#photo-viewer-next"),
   photoViewerDescriptionArea: $("#photo-viewer-description-area"),
   photoViewerDescription: $("#photo-viewer-description"),
   photoViewerGeneralDescription: $("#photo-viewer-general-description"),
@@ -232,6 +250,11 @@ const state = {
   activeFolderId: "all",
 
   folderFormOpen: false,
+  editingFolderId: null,
+  multiSelectMode: false,
+  selectedMemoryIds: new Set(),
+  visibleMemoryIds: [],
+  editingSaveKey: "",
 
   cameraStream: null,
 
@@ -250,6 +273,9 @@ const state = {
   isEditing: false,
 
   isSavingMemory: false,
+
+
+  isBulkActionProcessing: false,
 
   nextId: 1,
 
@@ -1026,6 +1052,7 @@ async function refreshDataFromDrive() {
     state.backendUserUid = auth.currentUser?.uid || null;
 
     refreshFolderOptions();
+    refreshFolderCoverOptions();
 
     elements.memoriesLoading.hidden = true;
 
@@ -1617,6 +1644,7 @@ function updateSelectedFiles() {
     nameInput.maxLength = 180;
     nameInput.autocomplete = "off";
     nameInput.value = nameParts.base;
+    nameInput.disabled = ["preparing", "uploading", "optimizing", "uploaded"].includes(entry.uploadStatus);
     nameInput.setAttribute("aria-label", `Nombre del archivo ${entry.file.name}`);
     nameInput.addEventListener("input", () => {
       entry.fileName = composeFileName(nameInput.value, nameParts.extension);
@@ -1635,14 +1663,40 @@ function updateSelectedFiles() {
     descriptionInput.maxLength = 2000;
     descriptionInput.placeholder = "Describí este archivo...";
     descriptionInput.value = entry.description || "";
+    descriptionInput.disabled = ["preparing", "uploading", "optimizing", "uploaded"].includes(entry.uploadStatus);
     descriptionInput.addEventListener("input", () => { entry.description = descriptionInput.value; });
     descriptionLabel.append(descriptionInput);
+
+    const uploadStatusLabels = {
+      pending: "Pendiente",
+      preparing: "Preparando archivo...",
+      uploading: "Enviando a Google Drive...",
+      optimizing: "Generando versión optimizada...",
+      uploaded: entry.uploadWarning ? "Guardado; optimización pendiente" : "Guardado correctamente",
+      error: "No se pudo guardar",
+    };
+    const uploadStatus = makeElement("span", `selected-file-upload-status${entry.uploadStatus ? ` is-${entry.uploadStatus}` : ""}`, uploadStatusLabels[entry.uploadStatus] || "Pendiente");
+    uploadStatus.setAttribute("role", entry.uploadStatus === "error" ? "alert" : "status");
+    content.append(uploadStatus);
+    if (entry.uploadError) content.append(makeElement("span", "selected-file-upload-error", entry.uploadError));
+    if (entry.uploadWarning) content.append(makeElement("span", "selected-file-upload-warning", entry.uploadWarning));
+
+    if (entry.uploadStatus === "error" && !state.isEditing) {
+      const retryButton = makeElement("button", "button button-secondary selected-file-retry", "Reintentar este archivo");
+      retryButton.type = "button";
+      retryButton.addEventListener("click", () => { void retrySelectedFileUpload(entry.id); });
+      content.append(retryButton);
+    }
 
     const removeButton = document.createElement("button");
     removeButton.className = "button button-quiet selected-file-remove";
     removeButton.type = "button";
-    removeButton.textContent = "Quitar";
-    removeButton.setAttribute("aria-label", `Quitar ${selectedFileName(entry)}`);
+    removeButton.textContent = entry.uploadStatus === "uploaded" ? "Quitar de la lista" : "Quitar";
+    removeButton.disabled = ["preparing", "uploading", "optimizing"].includes(entry.uploadStatus);
+    removeButton.title = entry.uploadStatus === "uploaded"
+      ? "Quita este elemento de la lista de subida; el recuerdo guardado no se elimina."
+      : "Quitar archivo de la selección";
+    removeButton.setAttribute("aria-label", `Quitar ${selectedFileName(entry)} de la lista`);
     removeButton.addEventListener("click", () => {
       releaseSelectedFilePreview(entry);
       state.selectedFiles = state.selectedFiles.filter((item) => item.id !== entry.id);
@@ -1914,6 +1968,12 @@ function addFiles(fileList) {
         fileName: file.name,
         description: "",
         previewUrl,
+        uploadMemoryId: createId(),
+        uploadIdempotencyKey: createId(),
+        uploadStatus: "pending",
+        uploadError: "",
+        uploadWarning: "",
+        uploadMetadata: null,
         exifDatePromise: isJpegImage(file) ? readJpegExifDate(file) : Promise.resolve(""),
       });
     }
@@ -2710,24 +2770,81 @@ function containsSearchTerms(text, query) {
 }
 
 function refreshFolderOptions() {
-  const selected = elements.memoryFolder.value || "";
-  elements.memoryFolder.replaceChildren(new Option("Archivos sin carpeta asignada", ""));
-  state.folders.forEach((folder) => {
-    elements.memoryFolder.add(new Option(folder.title, folder.id));
-  });
-  if ([...elements.memoryFolder.options].some((option) => option.value === selected)) {
-    elements.memoryFolder.value = selected;
-  } else {
-    elements.memoryFolder.value = "";
+  const selected = elements.memoryFolder?.value || "";
+  if (elements.memoryFolder) {
+    elements.memoryFolder.replaceChildren(new Option("Archivos sin carpeta asignada", ""));
+    state.folders.forEach((folder) => elements.memoryFolder.add(new Option(folder.title, folder.id)));
+    elements.memoryFolder.value = [...elements.memoryFolder.options].some((option) => option.value === selected) ? selected : "";
   }
+
+  if (elements.bulkMoveFolder) {
+    const bulkSelected = elements.bulkMoveFolder.value || "";
+    elements.bulkMoveFolder.replaceChildren(new Option("Archivos sin carpeta asignada", ""));
+    state.folders.forEach((folder) => elements.bulkMoveFolder.add(new Option(folder.title, folder.id)));
+    elements.bulkMoveFolder.value = [...elements.bulkMoveFolder.options].some((option) => option.value === bulkSelected) ? bulkSelected : "";
+  }
+}
+
+function getFolderAppearancePayload() {
+  return {
+    icon: elements.folderIcon?.value || "🖼️",
+    color: elements.folderColor?.value || "",
+    coverMemoryId: elements.folderCoverMemory?.value || "",
+  };
+}
+
+function refreshFolderCoverOptions() {
+  const select = elements.folderCoverMemory;
+  if (!select) return;
+  const selected = select.value || "";
+  select.replaceChildren(new Option("Usar el icono seleccionado", ""));
+  const photos = sortMemories(state.memories.filter((memory) => memory.mediaType === "image" && memory.driveFileId));
+  photos.forEach((memory) => {
+    const label = memory.fileName || memory.description || "Fotografía sin título";
+    select.add(new Option(label, memory.id));
+  });
+  if ([...select.options].some((option) => option.value === selected)) select.value = selected;
+}
+
+function resetFolderForm() {
+  elements.folderForm?.reset();
+  state.editingFolderId = null;
+  if (elements.folderIcon) elements.folderIcon.value = "🖼️";
+  if (elements.folderColor) elements.folderColor.value = "";
+  if (elements.folderCoverMemory) elements.folderCoverMemory.value = "";
+  if (elements.folderSubmitButton) elements.folderSubmitButton.textContent = "Crear carpeta";
+  if (elements.folderAppearanceDetails) elements.folderAppearanceDetails.open = false;
+}
+
+function openNewFolderForm() {
+  resetFolderForm();
+  refreshFolderCoverOptions();
+  setMessage(elements.folderFormMessage, "");
+  setFolderFormOpen(true, true);
+}
+
+function editFolderAppearance(folderId) {
+  const folder = state.folders.find((item) => item.id === folderId);
+  if (!folder) return;
+  state.editingFolderId = folderId;
+  elements.folderTitle.value = folder.title || "";
+  if (elements.folderIcon) elements.folderIcon.value = folder.icon || "🖼️";
+  if (elements.folderColor) elements.folderColor.value = folder.color || "";
+  refreshFolderCoverOptions();
+  if (elements.folderCoverMemory) elements.folderCoverMemory.value = folder.coverMemoryId || "";
+  if (elements.folderSubmitButton) elements.folderSubmitButton.textContent = "Guardar personalización";
+  if (elements.folderAppearanceDetails) elements.folderAppearanceDetails.open = true;
+  setMessage(elements.folderFormMessage, `Personalizando «${folder.title}». Podés cambiar también su nombre.`, "");
+  setFolderFormOpen(true, true);
 }
 
 async function createFolder(event) {
   event.preventDefault();
   const title = elements.folderTitle.value.trim();
+  const editingFolderId = state.editingFolderId;
 
   if (!state.backendReady) {
-    setMessage(elements.folderFormMessage, "Todavía no hay conexión con Google Drive. No se guardó la carpeta.", "error");
+    setMessage(elements.folderFormMessage, "Todavía no hay conexión con Google Drive. No se guardaron los cambios.", "error");
     return;
   }
   if (!title) {
@@ -2735,25 +2852,46 @@ async function createFolder(event) {
     elements.folderTitle.focus();
     return;
   }
-  if (state.folders.some((folder) => String(folder.title || "").toLocaleLowerCase("es-AR") === title.toLocaleLowerCase("es-AR"))) {
+  if (state.folders.some((folder) => folder.id !== editingFolderId && String(folder.title || "").toLocaleLowerCase("es-AR") === title.toLocaleLowerCase("es-AR"))) {
     setMessage(elements.folderFormMessage, "Ya existe una carpeta con ese nombre.", "error");
     return;
   }
 
-  const submitButton = elements.folderForm.querySelector('button[type="submit"]');
+  const submitButton = elements.folderSubmitButton;
   if (submitButton) submitButton.disabled = true;
   try {
-    setMessage(elements.folderFormMessage, "Guardando carpeta en Google Drive...");
-    const folder = await callDriveBridge("save-folder", { id: createId(), title });
-    state.folders.push({ id: folder.id, title: folder.title, createdAt: folder.createdAt || new Date().toISOString() });
-    elements.folderForm.reset();
+    const appearance = getFolderAppearancePayload();
+    if (editingFolderId) {
+      setMessage(elements.folderFormMessage, "Guardando personalización de la carpeta...");
+      const updated = await callDriveBridge("update-folder", { id: editingFolderId, title, ...appearance });
+      state.folders = state.folders.map((folder) => folder.id === editingFolderId ? {
+        ...folder,
+        ...updated,
+      } : folder);
+      setMessage(elements.folderFormMessage, "Apariencia de la carpeta actualizada.", "success");
+    } else {
+      setMessage(elements.folderFormMessage, "Guardando carpeta en Google Drive...");
+      const folder = await callDriveBridge("save-folder", { id: createId(), title, ...appearance });
+      state.folders.push({
+        id: folder.id,
+        title: folder.title,
+        createdAt: folder.createdAt || new Date().toISOString(),
+        icon: folder.icon || appearance.icon,
+        color: folder.color || appearance.color,
+        coverMemoryId: folder.coverMemoryId || appearance.coverMemoryId,
+      });
+      setMessage(elements.folderFormMessage, "Carpeta guardada en Google Drive.", "success");
+    }
+
     refreshFolderOptions();
+    refreshFolderCoverOptions();
     renderFolders();
     renderMemories();
-    setMessage(elements.folderFormMessage, "Carpeta guardada en Google Drive.", "success");
+    resetFolderForm();
+    setFolderFormOpen(false);
   } catch (error) {
     console.error("No se pudo guardar la carpeta:", error);
-    setMessage(elements.folderFormMessage, `No se pudo guardar la carpeta en Drive. ${error.message || error}`, "error");
+    setMessage(elements.folderFormMessage, `No se pudieron guardar los cambios. ${error.message || error}`, "error");
   } finally {
     if (submitButton) submitButton.disabled = false;
   }
@@ -2773,7 +2911,7 @@ function setFolderFormOpen(open, focusInput = false) {
 }
 
 elements.cancelFolderButton?.addEventListener("click", () => {
-  elements.folderForm?.reset();
+  resetFolderForm();
   setMessage(elements.folderFormMessage, "");
   setFolderFormOpen(false);
 });
@@ -2874,7 +3012,7 @@ async function renameFolder(folderId) {
     setMessage(elements.folderFormMessage, "Actualizando nombre de la carpeta...");
     const updated = await callDriveBridge("rename-folder", { id: folderId, title });
     state.folders = state.folders.map((item) => item.id === folderId
-      ? { id: updated.id, title: updated.title, createdAt: updated.createdAt || item.createdAt }
+      ? { ...item, id: updated.id, title: updated.title, createdAt: updated.createdAt || item.createdAt }
       : item);
     refreshFolderOptions();
     renderFolders();
@@ -2922,6 +3060,69 @@ async function deleteFolder(folderId) {
   }
 }
 
+function getFolderCardForeground(color) {
+  const hex = /^#[0-9a-f]{6}$/i.test(String(color || "")) ? color.slice(1) : "";
+  if (!hex) return "";
+  const channels = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+  const linear = channels.map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  return luminance < 0.38 ? "#fffaf5" : "#302a25";
+}
+
+function createFolderCover(folder) {
+  const cover = makeElement("span", "folder-card-cover");
+  const icon = makeElement("span", "folder-card-icon", folder.icon || "🖼️");
+  icon.setAttribute("aria-hidden", "true");
+  cover.append(icon);
+
+  if (!folder.coverMemoryId) return cover;
+  const memory = state.memories.find((item) => item.id === folder.coverMemoryId && item.mediaType === "image");
+  if (!memory) return cover;
+
+  const image = document.createElement("img");
+  image.className = "folder-card-cover-image";
+  image.alt = "";
+  image.loading = "lazy";
+  const immediateUrl = memory.thumbnailUrl || memory.optimizedUrl || memory.originalUrl || memory.fileUrl || "";
+  if (immediateUrl) image.src = immediateUrl;
+  image.addEventListener("error", () => {
+    image.remove();
+    if (!cover.contains(icon)) cover.append(icon);
+  }, { once: true });
+  cover.replaceChildren(image);
+
+  if (!immediateUrl) {
+    void ensurePhotoViewerPreview(memory).then((url) => {
+      if (url && image.isConnected && cover.isConnected) image.src = url;
+      else if (!url && image.isConnected) {
+        image.remove();
+        cover.append(icon);
+      }
+    }).catch((error) => {
+      console.warn("No se pudo cargar la portada de la carpeta:", error);
+      if (image.isConnected) {
+        image.remove();
+        cover.append(icon);
+      }
+    });
+  }
+  return cover;
+}
+
+function createFolderOpenButton(folder, count, fallbackTitle = "") {
+  const openButton = makeElement("button", "folder-card-open");
+  openButton.type = "button";
+  openButton.setAttribute("aria-pressed", String(state.activeFolderId === folder.id));
+  openButton.setAttribute("aria-label", `Abrir ${folder.title || fallbackTitle}`);
+  openButton.append(
+    createFolderCover(folder),
+    makeElement("strong", "folder-card-title", folder.title || fallbackTitle),
+    makeElement("span", "folder-card-meta", `${count} ${count === 1 ? "archivo" : "archivos"}`),
+  );
+  openButton.addEventListener("click", () => openFolder(folder.id));
+  return openButton;
+}
+
 function renderFolders() {
   if (!elements.foldersGrid) return 0;
   elements.foldersGrid.replaceChildren();
@@ -2941,22 +3142,15 @@ function renderFolders() {
     makeElement("strong", "", "Crear carpeta"),
     makeElement("span", "folder-card-create-plus", "+"),
   );
-  createButton.addEventListener("click", () => setFolderFormOpen(true, true));
+  createButton.addEventListener("click", openNewFolderForm);
   createCard.append(createButton);
   elements.foldersGrid.append(createCard);
 
   const unorganizedCount = state.memories.filter((memory) => !memory.folderId).length;
   if (showUnorganized) {
+    const unorganizedFolder = { id: "unorganized", title: "Archivos sin carpeta asignada", icon: "🖼️" };
     const card = makeElement("article", `folder-card folder-card-special${state.activeFolderId === "unorganized" ? " is-active" : ""}`);
-    const openButton = makeElement("button", "folder-card-open");
-    openButton.type = "button";
-    openButton.setAttribute("aria-pressed", String(state.activeFolderId === "unorganized"));
-    openButton.append(
-      makeElement("span", "folder-card-icon", "🖼️"),
-      makeElement("strong", "", "Archivos sin carpeta asignada"),
-      makeElement("span", "folder-card-meta", `${unorganizedCount} ${unorganizedCount === 1 ? "archivo" : "archivos"}`),
-    );
-    openButton.addEventListener("click", () => openFolder("unorganized"));
+    const openButton = createFolderOpenButton(unorganizedFolder, unorganizedCount);
     const actions = makeElement("div", "folder-card-actions");
     const shareButton = makeElement("button", "button button-quiet folder-card-action", "Compartir");
     shareButton.type = "button";
@@ -2970,28 +3164,29 @@ function renderFolders() {
   visibleFolders.forEach((folder) => {
     const count = state.memories.filter((memory) => memory.folderId === folder.id).length;
     const card = makeElement("article", `folder-card${state.activeFolderId === folder.id ? " is-active" : ""}`);
-    const openButton = makeElement("button", "folder-card-open");
-    openButton.type = "button";
-    openButton.setAttribute("aria-pressed", String(state.activeFolderId === folder.id));
-    openButton.append(
-      makeElement("span", "folder-card-icon", "🖼️"),
-      makeElement("strong", "", folder.title),
-      makeElement("span", "folder-card-meta", `${count} ${count === 1 ? "archivo" : "archivos"}`),
-    );
-    openButton.addEventListener("click", () => openFolder(folder.id));
+    if (/^#[0-9a-f]{6}$/i.test(String(folder.color || ""))) {
+      card.style.backgroundColor = folder.color;
+      card.style.color = getFolderCardForeground(folder.color);
+      card.classList.add("has-custom-color");
+    }
+    const openButton = createFolderOpenButton(folder, count);
 
     const actions = makeElement("div", "folder-card-actions");
     const shareButton = makeElement("button", "button button-quiet folder-card-action", "Compartir");
     shareButton.type = "button";
     shareButton.setAttribute("aria-label", `Compartir la carpeta ${folder.title}`);
     shareButton.addEventListener("click", () => shareFolderLink(folder.id, folder.title));
+    const customizeButton = makeElement("button", "button button-quiet folder-card-action", "Personalizar");
+    customizeButton.type = "button";
+    customizeButton.setAttribute("aria-label", `Personalizar la carpeta ${folder.title}`);
+    customizeButton.addEventListener("click", () => editFolderAppearance(folder.id));
     const renameButton = makeElement("button", "button button-quiet folder-card-action", "Renombrar");
     renameButton.type = "button";
     renameButton.addEventListener("click", () => renameFolder(folder.id));
     const deleteButton = makeElement("button", "button button-quiet folder-card-action", "Eliminar");
     deleteButton.type = "button";
     deleteButton.addEventListener("click", () => deleteFolder(folder.id));
-    actions.append(shareButton, renameButton, deleteButton);
+    actions.append(shareButton, customizeButton, renameButton, deleteButton);
     card.append(openButton, actions);
     elements.foldersGrid.append(card);
   });
@@ -3057,6 +3252,7 @@ function resetForm() {
   releaseAllSelectedFilePreviews();
   state.selectedFiles = [];
   state.editingMemory = null;
+  state.editingSaveKey = "";
 
   state.isEditing = false;
 
@@ -3123,6 +3319,142 @@ function validateMemoryForm() {
 
 
 
+async function uploadQueuedSelectedFile(entry, context, progressStart, progressEnd, queuePosition, queueTotal) {
+  if (!entry || entry.uploadStatus === "uploaded") return true;
+
+  entry.uploadMemoryId ||= createId();
+  entry.uploadIdempotencyKey ||= createId();
+  entry.uploadMetadata ||= {
+    folderId: context.folderId || "",
+    generalDescription: context.description || "",
+    memoryDate: context.memoryDate || "",
+  };
+  entry.uploadStatus = "preparing";
+  entry.uploadError = "";
+  entry.uploadWarning = "";
+  updateSelectedFiles();
+
+  const file = entry.file;
+  const segmentSize = Math.max(1, progressEnd - progressStart);
+  const preparationEnd = progressStart + segmentSize * 0.43;
+  const transferEnd = progressStart + segmentSize * 0.78;
+
+  try {
+    updateUploadProgress(progressStart, `Preparando archivo ${queuePosition} de ${queueTotal}: ${file.name}`);
+    const base64 = await fileToBase64(file, (fraction) => {
+      updateUploadProgress(
+        progressStart + fraction * (preparationEnd - progressStart),
+        `Preparando archivo ${queuePosition} de ${queueTotal}: ${file.name}`,
+      );
+    });
+
+    entry.uploadStatus = "uploading";
+    updateSelectedFiles();
+    updateUploadProgress(preparationEnd, `Enviando archivo ${queuePosition} de ${queueTotal} a Google Drive: ${file.name}`);
+    const stopEstimatedProgress = startEstimatedUploadProgress(preparationEnd, transferEnd);
+    let saved;
+    try {
+      saved = await callDriveBridge("save-memory", {
+        id: entry.uploadMemoryId,
+        idempotencyKey: entry.uploadIdempotencyKey,
+        folderId: entry.uploadMetadata.folderId,
+        description: entry.description?.trim() || "",
+        generalDescription: entry.uploadMetadata.generalDescription,
+        memoryDate: entry.uploadMetadata.memoryDate,
+        file: {
+          name: entry.fileName,
+          mimeType: file.type || "application/octet-stream",
+          base64,
+          size: file.size,
+        },
+      });
+    } finally {
+      stopEstimatedProgress();
+    }
+
+    const currentMemory = state.memories.find((item) => item.id === saved.id);
+    const newMemory = {
+      ...saved,
+      file: currentMemory?.file || file,
+      fileUrl: currentMemory?.fileUrl || registerObjectUrl(file),
+    };
+    if (currentMemory) {
+      state.memories = state.memories.map((item) => item.id === saved.id ? newMemory : item);
+    } else {
+      state.memories.unshift(newMemory);
+    }
+    entry.uploadStatus = "uploaded";
+    entry.uploadError = "";
+    updateSelectedFiles();
+
+    if (getSelectedPreviewKind(file) === "image" && !saved.optimizedDriveFileId) {
+      entry.uploadStatus = "optimizing";
+      updateSelectedFiles();
+      updateUploadProgress(transferEnd, `Generando versión optimizada ${queuePosition} de ${queueTotal}: ${file.name}`);
+      try {
+        const optimized = await createOptimizedImageBlob(file, entry.fileName);
+        if (optimized) {
+          updateUploadProgress(Math.min(progressEnd - 1, transferEnd + 2), `Guardando versión optimizada ${queuePosition} de ${queueTotal}...`);
+          await uploadOptimizedImage(saved.id, optimized, saved.driveFileId);
+        }
+      } catch (error) {
+        entry.uploadWarning = `El original está guardado, pero no se pudo guardar la versión optimizada: ${error.message || error}`;
+        console.warn(`La fotografía «${entry.fileName}» quedó guardada sin versión optimizada:`, error);
+      }
+      // Un fallo de optimización nunca debe marcar el original como no guardado:
+      // el reintento no debe pedir al usuario que vuelva a subirlo.
+      entry.uploadStatus = "uploaded";
+      updateSelectedFiles();
+    }
+
+    updateUploadProgress(progressEnd, `Archivo ${queuePosition} de ${queueTotal} guardado en Google Drive.`);
+    return true;
+  } catch (error) {
+    entry.uploadStatus = "error";
+    entry.uploadError = String(error?.message || error || "Error desconocido al guardar el archivo.");
+    updateSelectedFiles();
+    console.error(`No se pudo guardar «${entry.fileName || file.name}»:`, error);
+    return false;
+  }
+}
+
+async function retrySelectedFileUpload(entryId) {
+  if (state.isSavingMemory) return;
+  const entry = state.selectedFiles.find((item) => item.id === entryId);
+  if (!entry || entry.uploadStatus !== "error" || !entry.uploadMetadata) return;
+  if (!state.backendReady) {
+    showFavoriteToast("No hay conexión con Google Drive. No se pudo reintentar el archivo.", true);
+    return;
+  }
+
+  state.isSavingMemory = true;
+  elements.uploadProgressArea.hidden = false;
+  elements.uploadProgressArea.classList.remove("has-error");
+  setUploadInteractionLock(true);
+  startUploadFriendlyMessages();
+  try {
+    const index = state.selectedFiles.indexOf(entry) + 1;
+    await uploadQueuedSelectedFile(entry, entry.uploadMetadata, 8, 94, index, state.selectedFiles.length);
+    const remaining = state.selectedFiles.filter((item) => item.uploadStatus !== "uploaded");
+    if (remaining.length === 0) {
+      updateUploadProgress(100, "Todos los archivos quedaron guardados.");
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      renderFolders();
+      renderMemories();
+      resetForm();
+      setMessage(elements.formMessage, "Listo. Todos los archivos quedaron guardados en Google Drive.", "success");
+    } else {
+      updateUploadProgress(100, `${remaining.length} archivo(s) todavía necesitan atención.`);
+      setMessage(elements.formMessage, `El archivo se reintentó. Todavía quedan ${remaining.length} archivo(s) pendientes o con error.`, "error");
+    }
+  } finally {
+    stopUploadFriendlyMessages();
+    setUploadInteractionLock(false);
+    elements.uploadProgressArea.hidden = true;
+    state.isSavingMemory = false;
+  }
+}
+
 async function saveMemory(event) {
   event.preventDefault();
   if (state.isSavingMemory) return;
@@ -3175,6 +3507,10 @@ async function saveMemory(event) {
 
       if (replacementEntry) {
         payload.fileName = replacementEntry.fileName;
+        payload.idempotencyKey = state.editingSaveKey || (state.editingSaveKey = createId());
+        replacementEntry.uploadStatus = "preparing";
+        replacementEntry.uploadError = "";
+        updateSelectedFiles();
       } else if (existing.driveFileId) {
         const existingParts = splitFileName(existing.fileName || "");
         payload.fileName = composeFileName(elements.existingFileName?.value, existingParts.extension);
@@ -3192,6 +3528,10 @@ async function saveMemory(event) {
         };
       }
 
+      if (replacementEntry) {
+        replacementEntry.uploadStatus = "uploading";
+        updateSelectedFiles();
+      }
       updateUploadProgress(replacement ? 40 : 15,
         replacement ? "Enviando archivo original a Google Drive..." : "Guardando cambios...");
       const stopEstimatedProgress = startEstimatedUploadProgress(replacement ? 40 : 15, replacement ? 76 : 94);
@@ -3209,6 +3549,11 @@ async function saveMemory(event) {
         fileUrl: replacement ? registerObjectUrl(replacement) : existing.fileUrl || "",
       };
       state.memories = state.memories.map((item) => item.id === existing.id ? updated : item);
+      if (replacementEntry) {
+        replacementEntry.uploadStatus = "uploaded";
+        replacementEntry.uploadError = "";
+        updateSelectedFiles();
+      }
 
       if (replacement && getSelectedPreviewKind(replacement) === "image") {
         updateUploadProgress(78, "Generando una versión optimizada de la fotografía...");
@@ -3219,70 +3564,45 @@ async function saveMemory(event) {
             await uploadOptimizedImage(existing.id, optimized, saved.driveFileId);
           } catch (error) {
             optimizationFailed = true;
+            if (replacementEntry) replacementEntry.uploadWarning = `El original está guardado, pero no se pudo guardar la versión optimizada: ${error.message || error}`;
+            updateSelectedFiles();
             console.warn("La fotografía original se guardó, pero falló la copia optimizada:", error);
           }
         }
       }
 
     } else if (state.selectedFiles.length) {
-      let completed = 0;
       const total = state.selectedFiles.length;
+      const context = { folderId, description, memoryDate };
+      let completed = state.selectedFiles.filter((entry) => entry.uploadStatus === "uploaded").length;
+      const pendingEntries = state.selectedFiles.filter((entry) => entry.uploadStatus !== "uploaded");
 
-      for (const entry of state.selectedFiles) {
-        const file = entry.file;
-        const segmentStart = 5 + (completed / total) * 87;
-        const segmentEnd = 5 + ((completed + 1) / total) * 87;
-        const preparationEnd = segmentStart + (segmentEnd - segmentStart) * 0.45;
-        const transferEnd = segmentStart + (segmentEnd - segmentStart) * 0.82;
+      for (const entry of pendingEntries) {
+        if (!entry.uploadMetadata) entry.uploadMetadata = { ...context };
+        const originalIndex = state.selectedFiles.indexOf(entry);
+        const segmentStart = 5 + (originalIndex / total) * 87;
+        const segmentEnd = 5 + ((originalIndex + 1) / total) * 87;
+        const saved = await uploadQueuedSelectedFile(
+          entry,
+          entry.uploadMetadata,
+          segmentStart,
+          segmentEnd,
+          originalIndex + 1,
+          total,
+        );
+        if (saved) completed += 1;
+      }
 
-        updateUploadProgress(segmentStart, `Preparando archivo ${completed + 1} de ${total}: ${file.name}`);
-        const base64 = await fileToBase64(file, (fraction) => {
-          updateUploadProgress(
-            segmentStart + fraction * (preparationEnd - segmentStart),
-            `Preparando archivo ${completed + 1} de ${total}: ${file.name}`,
-          );
-        });
+      const failedEntries = state.selectedFiles.filter((entry) => entry.uploadStatus !== "uploaded");
+      const optimizationWarnings = state.selectedFiles.filter((entry) => entry.uploadWarning).length;
+      optimizationFailed = optimizationWarnings > 0;
 
-        updateUploadProgress(preparationEnd, `Enviando archivo original ${completed + 1} de ${total} a Google Drive: ${file.name}`);
-        const stopEstimatedProgress = startEstimatedUploadProgress(preparationEnd, transferEnd);
-        let saved;
-        try {
-          saved = await callDriveBridge("save-memory", {
-            id: createId(),
-            folderId,
-            description: entry.description?.trim() || "",
-            generalDescription: description,
-            memoryDate,
-            file: {
-              name: entry.fileName,
-              mimeType: file.type || "application/octet-stream",
-              base64,
-              size: file.size,
-            },
-          });
-        } finally {
-          stopEstimatedProgress();
-        }
-
-        const newMemory = { ...saved, file, fileUrl: registerObjectUrl(file) };
-        state.memories.unshift(newMemory);
-
-        if (getSelectedPreviewKind(file) === "image") {
-          updateUploadProgress(transferEnd, `Generando versión optimizada ${completed + 1} de ${total}...`);
-          const optimized = await createOptimizedImageBlob(file, entry.fileName);
-          if (optimized) {
-            try {
-              updateUploadProgress(Math.min(segmentEnd - 1, transferEnd + 2), `Guardando versión optimizada ${completed + 1} de ${total}...`);
-              await uploadOptimizedImage(saved.id, optimized, saved.driveFileId);
-            } catch (error) {
-              optimizationFailed = true;
-              console.warn(`La fotografía «${entry.fileName}» se guardó sin su versión optimizada:`, error);
-            }
-          }
-        }
-
-        completed += 1;
-        updateUploadProgress(segmentEnd, `Archivo ${completed} de ${total} guardado en Google Drive.`);
+      if (failedEntries.length) {
+        updateUploadProgress(100, `${completed} de ${total} archivos guardados. ${failedEntries.length} requieren reintento.`);
+      } else {
+        updateUploadProgress(100, optimizationFailed
+          ? "Todos los originales están guardados; algunas versiones optimizadas quedaron pendientes."
+          : "Todos los archivos quedaron guardados en Google Drive.");
       }
 
     } else {
@@ -3307,6 +3627,7 @@ async function saveMemory(event) {
     stopUploadFriendlyMessages();
     renderFolders();
     refreshFolderOptions();
+    refreshFolderCoverOptions();
     renderMemories();
 
     if (uploadLockActive) {
@@ -3314,16 +3635,28 @@ async function saveMemory(event) {
       uploadLockActive = false;
     }
 
-    resetForm();
-    setMessage(elements.formMessage,
-      optimizationFailed
-        ? "Listo. El recuerdo y su archivo original se guardaron; una versión optimizada no pudo generarse."
-        : "Listo. El recuerdo quedó guardado en Google Drive.",
-      "success");
+    const failedQueueEntries = !existing && state.selectedFiles.filter((entry) => entry.uploadStatus !== "uploaded");
+    if (failedQueueEntries && failedQueueEntries.length) {
+      setMessage(elements.formMessage,
+        `${state.selectedFiles.length - failedQueueEntries.length} archivo(s) guardados. ${failedQueueEntries.length} necesitan reintento individual desde su tarjeta.`,
+        "error");
+    } else {
+      resetForm();
+      setMessage(elements.formMessage,
+        optimizationFailed
+          ? "Listo. Los originales se guardaron; algunas versiones optimizadas no pudieron generarse."
+          : "Listo. El recuerdo quedó guardado en Google Drive.",
+        "success");
+      document.querySelector("#recuerdos")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
     elements.uploadProgressArea.hidden = true;
-    document.querySelector("#recuerdos")?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   } catch (error) {
+    if (state.isEditing && state.selectedFiles[0]) {
+      state.selectedFiles[0].uploadStatus = "error";
+      state.selectedFiles[0].uploadError = String(error?.message || error || "No se pudo reemplazar el archivo.");
+      updateSelectedFiles();
+    }
     console.error("Error al guardar el recuerdo en Google Drive:", error);
     if (uploadStarted) {
       elements.uploadProgressArea.classList.add("has-error");
@@ -3383,6 +3716,7 @@ function editMemory(id) {
   elements.memoryFolder.value = memory.folderId || "";
 
   state.editingMemory = memory;
+  state.editingSaveKey = createId();
   const existingNameParts = splitFileName(memory.fileName || "");
   if (elements.existingFileName) elements.existingFileName.value = existingNameParts.base;
   if (elements.existingFileExtension) elements.existingFileExtension.textContent = existingNameParts.extension;
@@ -3592,6 +3926,7 @@ function updatePhotoZoom(nextZoom) {
   if (elements.photoZoomLevel) elements.photoZoomLevel.textContent = `${Math.round(photoZoom * 100)}%`;
   if (elements.photoZoomOut) elements.photoZoomOut.disabled = photoZoom <= MIN_PHOTO_ZOOM;
   if (elements.photoZoomIn) elements.photoZoomIn.disabled = photoZoom >= MAX_PHOTO_ZOOM;
+  updatePhotoViewerNavigationUI();
 }
 
 function rotatePhotoClockwise() {
@@ -3616,7 +3951,34 @@ let photoViewerOriginalLoadPromise = null;
 let photoViewerNavigationMemories = [];
 let photoViewerCurrentIndex = -1;
 let photoViewerSwipeStart = null;
+const photoViewerPointers = new Map();
+let photoViewerGestureMode = "";
+let photoViewerGestureWasPinch = false;
+let photoViewerPinchStartDistance = 0;
+let photoViewerPinchStartZoom = 1;
+let photoViewerLastTap = { time: 0, x: 0, y: 0 };
 const PHOTO_VIEWER_SWIPE_THRESHOLD = 52;
+const PHOTO_VIEWER_DOUBLE_TAP_MS = 320;
+const PHOTO_VIEWER_DOUBLE_TAP_DISTANCE = 42;
+
+function updatePhotoViewerNavigationUI() {
+  const total = photoViewerNavigationMemories.length;
+  const index = photoViewerCurrentIndex;
+  const showNavigation = total > 1 && index >= 0;
+  if (elements.photoViewerPosition) {
+    elements.photoViewerPosition.textContent = showNavigation ? `${index + 1} / ${total}` : "";
+    elements.photoViewerPosition.hidden = !showNavigation;
+  }
+  const canNavigate = showNavigation && photoZoom <= MIN_PHOTO_ZOOM + 0.001;
+  if (elements.photoViewerPrevious) {
+    elements.photoViewerPrevious.hidden = !showNavigation;
+    elements.photoViewerPrevious.disabled = !canNavigate || index <= 0;
+  }
+  if (elements.photoViewerNext) {
+    elements.photoViewerNext.hidden = !showNavigation;
+    elements.photoViewerNext.disabled = !canNavigate || index >= total - 1;
+  }
+}
 
 function buildPhotoViewerNavigationList(memory) {
   const folderId = memory.folderId || "";
@@ -3656,30 +4018,131 @@ function navigatePhotoViewer(direction) {
   void openPhotoViewer(nextMemory, { preserveNavigation: true });
 }
 
-function handlePhotoViewerPointerDown(event) {
-  if (!elements.photoViewerDialog?.open || photoZoom > MIN_PHOTO_ZOOM + 0.001) return;
-  if (event.pointerType !== "touch" || event.isPrimary === false) return;
+function photoViewerDistance(first, second) {
+  return Math.hypot(first.x - second.x, first.y - second.y);
+}
 
-  photoViewerSwipeStart = {
-    pointerId: event.pointerId,
+function photoViewerIsDoubleTap(x, y) {
+  const now = performance.now();
+  const previous = photoViewerLastTap;
+  const isDoubleTap = now - previous.time <= PHOTO_VIEWER_DOUBLE_TAP_MS &&
+    Math.hypot(x - previous.x, y - previous.y) <= PHOTO_VIEWER_DOUBLE_TAP_DISTANCE;
+  photoViewerLastTap = isDoubleTap ? { time: 0, x: 0, y: 0 } : { time: now, x, y };
+  return isDoubleTap;
+}
+
+function togglePhotoViewerDoubleTapZoom() {
+  if (photoZoom <= MIN_PHOTO_ZOOM + 0.001) updatePhotoZoom(Math.min(2.5, MAX_PHOTO_ZOOM));
+  else updatePhotoZoom(MIN_PHOTO_ZOOM);
+  if (photoZoom <= MIN_PHOTO_ZOOM + 0.001 && elements.photoViewerStage) {
+    elements.photoViewerStage.scrollLeft = 0;
+    elements.photoViewerStage.scrollTop = 0;
+  }
+}
+
+function handlePhotoViewerPointerDown(event) {
+  if (!elements.photoViewerDialog?.open || !elements.photoViewerStage?.contains(event.target)) return;
+  if (event.target.closest("button")) return;
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+
+  const stage = elements.photoViewerStage;
+  try { stage.setPointerCapture(event.pointerId); } catch (_) { /* Algunos navegadores no permiten capturar el puntero. */ }
+  photoViewerPointers.set(event.pointerId, {
     x: event.clientX,
     y: event.clientY,
-  };
+    lastX: event.clientX,
+    lastY: event.clientY,
+    startX: event.clientX,
+    startY: event.clientY,
+    pointerType: event.pointerType,
+  });
+
+  if (photoViewerPointers.size >= 2) {
+    const points = [...photoViewerPointers.values()];
+    photoViewerGestureMode = "pinch";
+    photoViewerGestureWasPinch = true;
+    photoViewerPinchStartDistance = Math.max(1, photoViewerDistance(points[0], points[1]));
+    photoViewerPinchStartZoom = photoZoom;
+    photoViewerLastTap = { time: 0, x: 0, y: 0 };
+    return;
+  }
+
+  photoViewerGestureMode = photoZoom > MIN_PHOTO_ZOOM + 0.001 ? "pan" : "swipe";
+}
+
+function handlePhotoViewerPointerMove(event) {
+  const pointer = photoViewerPointers.get(event.pointerId);
+  if (!pointer || !elements.photoViewerDialog?.open) return;
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+
+  if (photoViewerPointers.size >= 2) {
+    const points = [...photoViewerPointers.values()];
+    const currentDistance = Math.max(1, photoViewerDistance(points[0], points[1]));
+    if (photoViewerGestureMode !== "pinch") {
+      photoViewerGestureMode = "pinch";
+      photoViewerPinchStartDistance = currentDistance;
+      photoViewerPinchStartZoom = photoZoom;
+    }
+    updatePhotoZoom(photoViewerPinchStartZoom * (currentDistance / photoViewerPinchStartDistance));
+    return;
+  }
+
+  if (photoViewerGestureMode === "pan" && photoZoom > MIN_PHOTO_ZOOM + 0.001) {
+    const deltaX = event.clientX - pointer.lastX;
+    const deltaY = event.clientY - pointer.lastY;
+    elements.photoViewerStage.scrollLeft -= deltaX;
+    elements.photoViewerStage.scrollTop -= deltaY;
+  }
+  pointer.lastX = event.clientX;
+  pointer.lastY = event.clientY;
 }
 
 function handlePhotoViewerPointerUp(event) {
-  const start = photoViewerSwipeStart;
-  photoViewerSwipeStart = null;
-  if (!start || start.pointerId !== event.pointerId) return;
-  if (!elements.photoViewerDialog?.open || photoZoom > MIN_PHOTO_ZOOM + 0.001) return;
+  const pointer = photoViewerPointers.get(event.pointerId);
+  if (!pointer) return;
+  photoViewerPointers.delete(event.pointerId);
 
-  const deltaX = event.clientX - start.x;
-  const deltaY = event.clientY - start.y;
-  if (Math.abs(deltaX) < PHOTO_VIEWER_SWIPE_THRESHOLD) return;
-  if (Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return;
+  if (photoViewerGestureMode === "pinch") {
+    if (photoViewerPointers.size === 1) {
+      const remaining = [...photoViewerPointers.values()][0];
+      remaining.lastX = remaining.x;
+      remaining.lastY = remaining.y;
+      photoViewerGestureMode = photoZoom > MIN_PHOTO_ZOOM + 0.001 ? "pan" : "swipe";
+    } else if (photoViewerPointers.size === 0) {
+      photoViewerGestureMode = "";
+      photoViewerGestureWasPinch = false;
+    }
+    return;
+  }
 
-  // Deslizar hacia la izquierda avanza; hacia la derecha retrocede.
-  navigatePhotoViewer(deltaX < 0 ? 1 : -1);
+  if (photoViewerGestureWasPinch) {
+    if (photoViewerPointers.size === 0) {
+      photoViewerGestureWasPinch = false;
+      photoViewerGestureMode = "";
+    }
+    return;
+  }
+
+  const deltaX = event.clientX - pointer.startX;
+  const deltaY = event.clientY - pointer.startY;
+  const movedDistance = Math.hypot(deltaX, deltaY);
+
+  if (photoViewerGestureMode === "swipe" && photoZoom <= MIN_PHOTO_ZOOM + 0.001) {
+    if (Math.abs(deltaX) >= PHOTO_VIEWER_SWIPE_THRESHOLD && Math.abs(deltaX) >= Math.abs(deltaY) * 1.25) {
+      photoViewerLastTap = { time: 0, x: 0, y: 0 };
+      navigatePhotoViewer(deltaX < 0 ? 1 : -1);
+    } else if (movedDistance < 12 && photoViewerIsDoubleTap(event.clientX, event.clientY)) {
+      togglePhotoViewerDoubleTapZoom();
+    }
+  } else if (photoViewerGestureMode === "pan") {
+    if (movedDistance < 12 && photoViewerIsDoubleTap(event.clientX, event.clientY)) {
+      togglePhotoViewerDoubleTapZoom();
+    }
+  }
+
+  photoViewerGestureMode = "";
+  if (photoViewerPointers.size === 0) photoViewerSwipeStart = null;
 }
 
 function setPhotoViewerQualityLoading(visible) {
@@ -3821,8 +4284,10 @@ async function openPhotoViewer(memory, { preserveNavigation = false } = {}) {
     photoViewerNavigationMemories = buildPhotoViewerNavigationList(memory);
     photoViewerCurrentIndex = photoViewerNavigationMemories.findIndex((item) => item.id === memory.id);
   }
+  updatePhotoViewerNavigationUI();
 
   const requestNumber = ++photoViewerRequestNumber;
+  photoViewerLastTap = { time: 0, x: 0, y: 0 };
   const image = elements.photoViewerImage;
   const imageFrame = elements.photoViewerImageFrame;
   const dialog = elements.photoViewerDialog;
@@ -3974,6 +4439,11 @@ function closePhotoViewer() {
   photoViewerNavigationMemories = [];
   photoViewerCurrentIndex = -1;
   photoViewerSwipeStart = null;
+  photoViewerPointers.clear();
+  photoViewerGestureMode = "";
+  photoViewerGestureWasPinch = false;
+  photoViewerLastTap = { time: 0, x: 0, y: 0 };
+  updatePhotoViewerNavigationUI();
   elements.photoViewerDialog?.classList.remove("is-zoomed");
   photoViewerOriginalDisplayed = false;
   photoViewerOriginalAttempted = false;
@@ -4032,6 +4502,10 @@ if (elements.photoViewerDialog) {
     photoViewerNavigationMemories = [];
     photoViewerCurrentIndex = -1;
     photoViewerSwipeStart = null;
+    photoViewerPointers.clear();
+    photoViewerGestureMode = "";
+    photoViewerLastTap = { time: 0, x: 0, y: 0 };
+    updatePhotoViewerNavigationUI();
     elements.photoViewerDialog?.classList.remove("is-zoomed");
     photoViewerOriginalDisplayed = false;
     photoViewerOriginalAttempted = false;
@@ -4180,6 +4654,8 @@ elements.photoShareButton?.addEventListener("click", () => {
   if (photoViewerCurrentMemoryId) void shareMemoryLink(photoViewerCurrentMemoryId);
 });
 
+elements.photoViewerPrevious?.addEventListener("click", () => navigatePhotoViewer(-1));
+elements.photoViewerNext?.addEventListener("click", () => navigatePhotoViewer(1));
 elements.photoViewerClose?.addEventListener("click", closePhotoViewer);
 
 elements.photoViewerDialog?.addEventListener("click", (event) => {
@@ -4199,9 +4675,13 @@ elements.photoViewerImage?.addEventListener("wheel", (event) => {
 }, { passive: false });
 
 elements.photoViewerStage?.addEventListener("pointerdown", handlePhotoViewerPointerDown);
+elements.photoViewerStage?.addEventListener("pointermove", handlePhotoViewerPointerMove);
 window.addEventListener("pointerup", handlePhotoViewerPointerUp);
-window.addEventListener("pointercancel", () => {
-  photoViewerSwipeStart = null;
+window.addEventListener("pointercancel", (event) => {
+  photoViewerPointers.delete(event.pointerId);
+  photoViewerGestureMode = "";
+  photoViewerGestureWasPinch = false;
+  if (photoViewerPointers.size === 0) photoViewerSwipeStart = null;
 });
 
 document.addEventListener("keydown", (event) => {
@@ -4492,6 +4972,23 @@ function renderMemoryCard(memory) {
 
   );
 
+  const selectionLabel = makeElement("label", "memory-selection-control");
+  selectionLabel.hidden = !state.multiSelectMode;
+  const selectionCheckbox = document.createElement("input");
+  selectionCheckbox.type = "checkbox";
+  selectionCheckbox.className = "memory-selection-checkbox";
+  selectionCheckbox.checked = state.selectedMemoryIds.has(memory.id);
+  selectionCheckbox.setAttribute("aria-label", `Seleccionar ${memory.fileName || "recuerdo"}`);
+  selectionCheckbox.addEventListener("change", () => {
+    if (selectionCheckbox.checked) state.selectedMemoryIds.add(memory.id);
+    else state.selectedMemoryIds.delete(memory.id);
+    card.classList.toggle("is-selected", selectionCheckbox.checked);
+    updateMemorySelectionToolbar();
+  });
+  selectionLabel.append(selectionCheckbox, makeElement("span", "memory-selection-checkmark", "Seleccionar"));
+  topline.append(selectionLabel);
+  card.classList.toggle("is-selected", state.selectedMemoryIds.has(memory.id));
+
   const isFavorite = memory.isFavorite === true;
   const favoriteButton = makeElement("button", "memory-favorite-button", isFavorite ? "♥" : "♡");
   favoriteButton.type = "button";
@@ -4663,6 +5160,156 @@ function renderMemoryCard(memory) {
 
 
 
+function updateMemorySelectionToolbar() {
+  const selectedCount = state.selectedMemoryIds.size;
+  const visibleIds = state.visibleMemoryIds || [];
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => state.selectedMemoryIds.has(id));
+  if (elements.toggleMemorySelection) {
+    elements.toggleMemorySelection.textContent = state.multiSelectMode ? "Cancelar selección" : "Seleccionar";
+    elements.toggleMemorySelection.setAttribute("aria-pressed", String(state.multiSelectMode));
+    elements.toggleMemorySelection.hidden = elements.filterScope?.value === "folders";
+  }
+  if (elements.memorySelectionToolbar) {
+    elements.memorySelectionToolbar.hidden = !state.multiSelectMode || elements.filterScope?.value === "folders";
+  }
+  if (elements.memorySelectionCount) {
+    elements.memorySelectionCount.textContent = `${selectedCount} ${selectedCount === 1 ? "seleccionado" : "seleccionados"}`;
+  }
+  if (elements.selectVisibleMemories) {
+    elements.selectVisibleMemories.textContent = allVisibleSelected ? "Quitar selección visible" : "Seleccionar visibles";
+    elements.selectVisibleMemories.disabled = visibleIds.length === 0;
+  }
+  const bulkActionBusy = state.isBulkActionProcessing;
+  [elements.bulkMoveFolder, elements.bulkMoveMemories,
+    elements.bulkAddFavorites, elements.bulkRemoveFavorites, elements.bulkDeleteMemories].forEach((control) => {
+    if (control) control.disabled = selectedCount === 0 || bulkActionBusy;
+  });
+}
+
+function setMemorySelectionMode(active) {
+  state.multiSelectMode = Boolean(active);
+  if (!state.multiSelectMode) state.selectedMemoryIds.clear();
+  updateMemorySelectionToolbar();
+  renderMemories();
+}
+
+function selectedMemoriesSnapshot() {
+  return [...state.selectedMemoryIds]
+    .map((id) => state.memories.find((memory) => memory.id === id))
+    .filter(Boolean);
+}
+
+async function moveSelectedMemories() {
+  if (state.isBulkActionProcessing) return;
+  const selected = selectedMemoriesSnapshot();
+  if (!selected.length) return;
+  if (!state.backendReady) {
+    showFavoriteToast("No hay conexión con Google Drive. No se movieron los recuerdos.", true);
+    return;
+  }
+  const folderId = elements.bulkMoveFolder?.value || "";
+  const destination = state.folders.find((folder) => folder.id === folderId)?.title || "Archivos sin carpeta asignada";
+  if (!window.confirm(`¿Mover ${selected.length} recuerdo(s) a «${destination}»?`)) return;
+
+  state.isBulkActionProcessing = true;
+  updateMemorySelectionToolbar();
+  const failed = [];
+  try {
+    for (const memory of selected) {
+      try {
+        const result = await callDriveBridge("move-memory", { id: memory.id, folderId });
+        memory.folderId = result.folderId || "";
+        memory.updatedAt = result.updatedAt || memory.updatedAt;
+        state.selectedMemoryIds.delete(memory.id);
+      } catch (error) {
+        failed.push(`${memory.fileName || memory.id}: ${error.message || error}`);
+      }
+    }
+  } finally {
+    state.isBulkActionProcessing = false;
+    renderFolders();
+    renderMemories();
+  }
+  showFavoriteToast(failed.length
+    ? `Se movieron algunos recuerdos. ${failed.length} no pudieron moverse; siguen seleccionados.`
+    : `Se movieron ${selected.length} recuerdos correctamente.`, failed.length > 0);
+  if (failed.length) console.warn("Fallaron algunos movimientos masivos:", failed);
+}
+
+async function setSelectedMemoriesFavorite(isFavorite) {
+  if (state.isBulkActionProcessing) return;
+  const selected = selectedMemoriesSnapshot();
+  if (!selected.length || !state.backendReady) return;
+  state.isBulkActionProcessing = true;
+  updateMemorySelectionToolbar();
+  let updatedCount = 0;
+  const failed = [];
+  try {
+    for (const memory of selected) {
+      if (memory.isFavorite === isFavorite) continue;
+      try {
+        const result = await callDriveBridge("set-favorite", { id: memory.id, isFavorite });
+        memory.isFavorite = result.isFavorite === true;
+        updatedCount += 1;
+      } catch (error) {
+        failed.push(`${memory.fileName || memory.id}: ${error.message || error}`);
+      }
+    }
+  } finally {
+    state.isBulkActionProcessing = false;
+    renderMemories();
+  }
+  showFavoriteToast(failed.length
+    ? `Se actualizaron ${updatedCount}. ${failed.length} no pudieron modificarse.`
+    : `${updatedCount} recuerdo(s) ${isFavorite ? "agregados a" : "quitados de"} favoritos.`, failed.length > 0);
+  if (failed.length) console.warn("Fallaron cambios masivos de favoritos:", failed);
+}
+
+async function deleteSelectedMemories() {
+  if (state.isBulkActionProcessing) return;
+  const selected = selectedMemoriesSnapshot();
+  if (!selected.length || !state.backendReady) return;
+  if (!window.confirm(`¿Eliminar ${selected.length} recuerdo(s)? Los archivos asociados se enviarán a la papelera de Google Drive.`)) return;
+
+  state.isBulkActionProcessing = true;
+  updateMemorySelectionToolbar();
+  const failed = [];
+  try {
+    for (const memory of selected) {
+      try {
+        await callDriveBridge("delete-memory", { id: memory.id });
+        revokeObjectUrl(memory.fileUrl);
+        state.memories = state.memories.filter((item) => item.id !== memory.id);
+        state.folders = state.folders.map((folder) => folder.coverMemoryId === memory.id ? { ...folder, coverMemoryId: "" } : folder);
+        state.selectedMemoryIds.delete(memory.id);
+      } catch (error) {
+        failed.push(`${memory.fileName || memory.id}: ${error.message || error}`);
+      }
+    }
+  } finally {
+    state.isBulkActionProcessing = false;
+    renderFolders();
+    renderMemories();
+  }
+  showFavoriteToast(failed.length
+    ? `Se eliminaron algunos recuerdos. ${failed.length} no pudieron eliminarse; siguen seleccionados.`
+    : `Se eliminaron ${selected.length} recuerdos.`, failed.length > 0);
+  if (failed.length) console.warn("Fallaron algunas eliminaciones masivas:", failed);
+}
+
+elements.toggleMemorySelection?.addEventListener("click", () => setMemorySelectionMode(!state.multiSelectMode));
+elements.selectVisibleMemories?.addEventListener("click", () => {
+  const visible = state.visibleMemoryIds || [];
+  const allSelected = visible.length > 0 && visible.every((id) => state.selectedMemoryIds.has(id));
+  visible.forEach((id) => allSelected ? state.selectedMemoryIds.delete(id) : state.selectedMemoryIds.add(id));
+  renderMemories();
+});
+elements.cancelMemorySelection?.addEventListener("click", () => setMemorySelectionMode(false));
+elements.bulkMoveMemories?.addEventListener("click", () => { void moveSelectedMemories(); });
+elements.bulkAddFavorites?.addEventListener("click", () => { void setSelectedMemoriesFavorite(true); });
+elements.bulkRemoveFavorites?.addEventListener("click", () => { void setSelectedMemoriesFavorite(false); });
+elements.bulkDeleteMemories?.addEventListener("click", () => { void deleteSelectedMemories(); });
+
 function renderMemories() {
   if (!elements.memoriesGrid) return;
 
@@ -4704,14 +5351,18 @@ function renderMemories() {
   }
 
   if (scope === "folders") {
+    state.visibleMemoryIds = [];
     elements.memoriesGrid.hidden = true;
     elements.memoriesEmpty.hidden = true;
     elements.memoriesCount.textContent = `${visibleFolderCount} ${visibleFolderCount === 1 ? "carpeta encontrada" : "carpetas encontradas"}`;
+    updateMemorySelectionToolbar();
     return;
   }
 
   elements.memoriesGrid.hidden = false;
   const filtered = sortMemories(state.memories.filter(matchesFilters));
+  state.visibleMemoryIds = filtered.map((memory) => memory.id);
+  updateMemorySelectionToolbar();
   elements.memoriesCount.textContent = `${filtered.length} ${filtered.length === 1 ? "recuerdo" : "recuerdos"}`;
 
   if (filtered.length === 0) {
@@ -4854,6 +5505,8 @@ async function deleteMemory(id) {
     revokeObjectUrl(memory.fileUrl);
 
     state.memories = state.memories.filter((item) => item.id !== id);
+    state.selectedMemoryIds.delete(id);
+    state.folders = state.folders.map((folder) => folder.coverMemoryId === id ? { ...folder, coverMemoryId: "" } : folder);
 
     renderFolders();
 

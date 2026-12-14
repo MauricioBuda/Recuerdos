@@ -2112,3 +2112,198 @@ body.is-uploading-memory {
     padding: 15px 14px;
   }
 }
+
+/* Personalización de carpetas: apariencia coherente y portadas sin deformación. */
+.folder-appearance-details {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-soft);
+}
+.folder-appearance-details > summary {
+  color: var(--color-primary-hover);
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.folder-appearance-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.folder-appearance-grid .form-control { min-width: 0; }
+.folder-appearance-grid .help-text { font-size: 11px; }
+.folder-card-cover {
+  display: grid;
+  width: calc(100% + 40px);
+  min-height: 104px;
+  max-height: 140px;
+  aspect-ratio: 16 / 9;
+  margin: -20px -20px 2px;
+  overflow: hidden;
+  place-items: center;
+  color: var(--color-primary);
+  background: rgb(255 255 255 / 28%);
+}
+.folder-card-cover-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 104px;
+  max-height: 140px;
+  object-fit: cover;
+  object-position: center;
+}
+.folder-card-cover .folder-card-icon {
+  display: grid;
+  min-height: 100px;
+  place-items: center;
+  font-size: 42px;
+}
+.folder-card.has-custom-color .folder-card-open,
+.folder-card.has-custom-color .folder-card-actions {
+  color: inherit;
+}
+.folder-card.has-custom-color .folder-card-meta { color: inherit; opacity: .72; }
+.folder-card.has-custom-color .folder-card-icon { color: inherit; }
+.folder-card.has-custom-color .folder-card-actions { border-top: 1px solid rgb(48 42 37 / 10%); }
+.folder-card.has-custom-color .folder-card-action { color: inherit; border-color: currentColor; }
+.folder-card-title { max-width: 100%; }
+
+/* Selección múltiple de recuerdos. */
+.memory-selection-toolbar {
+  display: grid;
+  gap: 12px;
+  margin: -5px 0 20px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-soft);
+}
+.memory-selection-toolbar[hidden] { display: none !important; }
+.memory-selection-summary,
+.memory-selection-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.memory-selection-summary { justify-content: space-between; }
+.memory-selection-summary strong { color: var(--color-text); font-size: 13px; }
+.memory-selection-actions .button { min-height: 36px; padding: 8px 11px; font-size: 12px; }
+.bulk-move-control { flex: 1 1 180px; min-width: 140px; }
+.bulk-move-control select { width: 100%; min-height: 38px; }
+.memory-card.is-selected { border-color: var(--color-primary); box-shadow: 0 0 0 2px rgb(118 90 74 / 16%); }
+.memory-card-topline { align-items: center; }
+.memory-selection-control {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-primary-hover);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.memory-selection-control[hidden] { display: none !important; }
+.memory-selection-checkbox { width: 17px; height: 17px; margin: 0; accent-color: var(--color-primary); }
+.memory-selection-checkmark { white-space: nowrap; }
+
+/* Estado individual de la cola de subida y reintento seguro. */
+.selected-file-upload-status {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--color-muted);
+  background: rgb(119 109 95 / 9%);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.selected-file-upload-status.is-uploaded { color: #286546; background: #e5f1e9; }
+.selected-file-upload-status.is-error { color: #963f35; background: #f8e9e6; }
+.selected-file-upload-status.is-uploading,
+.selected-file-upload-status.is-optimizing,
+.selected-file-upload-status.is-preparing { color: #71552f; background: #f5eddd; }
+.selected-file-upload-error,
+.selected-file-upload-warning { display: block; color: #963f35; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.selected-file-upload-warning { color: #71552f; }
+.selected-file-retry { width: fit-content; min-height: 34px; padding: 7px 11px; font-size: 11px; }
+
+/* Navegación adicional del visor sin alterar la barra superior ya ajustada. */
+.photo-viewer-title-row {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.photo-viewer-title-row .photo-viewer-title { flex: 0 1 auto; min-width: 0; }
+.photo-viewer-position {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid rgb(248 244 238 / 18%);
+  border-radius: 999px;
+  color: #d4cbc2;
+  background: rgb(255 255 255 / 7%);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.photo-viewer-position[hidden] { display: none !important; }
+.photo-viewer-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 6;
+  display: grid;
+  width: 42px;
+  height: 54px;
+  place-items: center;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 12px;
+  color: #fff;
+  background: rgb(24 21 19 / 58%);
+  opacity: .72;
+  transform: translateY(-50%);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  transition: opacity 140ms ease, background 140ms ease;
+}
+.photo-viewer-nav:hover:not(:disabled),
+.photo-viewer-nav:focus-visible { opacity: 1; background: rgb(45 40 36 / 90%); }
+.photo-viewer-nav:disabled { cursor: default; opacity: .22; }
+.photo-viewer-nav[hidden] { display: none !important; }
+.photo-viewer-nav-prev { left: max(8px, env(safe-area-inset-left)); }
+.photo-viewer-nav-next { right: max(8px, env(safe-area-inset-right)); }
+.photo-viewer-nav svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.photo-viewer-stage { touch-action: none; }
+.photo-viewer-image { touch-action: none; }
+.photo-viewer-dialog.is-zoomed .photo-viewer-stage,
+.photo-viewer-dialog.is-zoomed .photo-viewer-image { touch-action: none; }
+
+@media (max-width: 700px) {
+  .folder-appearance-grid { grid-template-columns: minmax(0, 1fr); }
+  .folder-card-cover { width: calc(100% + 34px); margin: -17px -17px 2px; min-height: 92px; }
+  .folder-card-cover-image { min-height: 92px; }
+  .memory-selection-toolbar { padding: 11px; }
+  .memory-selection-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .memory-selection-actions .button { width: 100%; min-width: 0; }
+  .bulk-move-control { grid-column: 1 / -1; }
+  .photo-viewer-nav { width: 34px; height: 44px; border-radius: 10px; opacity: .58; }
+  .photo-viewer-nav svg { width: 20px; height: 20px; }
+  .photo-viewer-title-row { gap: 6px; }
+  .photo-viewer-position { font-size: 10px; padding: 2px 7px; }
+}
+@media (max-width: 380px) {
+  .memory-selection-actions { grid-template-columns: minmax(0, 1fr); }
+  .photo-viewer-nav { width: 30px; height: 40px; }
+  .photo-viewer-nav-prev { left: 4px; }
+  .photo-viewer-nav-next { right: 4px; }
+}

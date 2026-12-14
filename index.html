@@ -358,8 +358,53 @@
                   <label for="folder-title">Nombre de la carpeta</label>
                   <input id="folder-title" name="folderTitle" maxlength="100" required placeholder="Ej.: Vacaciones 2027" />
                 </div>
+                <details id="folder-appearance-details" class="folder-appearance-details">
+                  <summary>Personalizar apariencia</summary>
+                  <div class="folder-appearance-grid">
+                    <div class="form-control">
+                      <label for="folder-icon">Icono</label>
+                      <select id="folder-icon" name="folderIcon">
+                        <option value="🖼️">🖼️ Fotografías</option>
+                        <option value="📁">📁 Carpeta</option>
+                        <option value="❤️">❤️ Corazones</option>
+                        <option value="📷">📷 Cámara</option>
+                        <option value="✈️">✈️ Viajes</option>
+                        <option value="🏖️">🏖️ Playa</option>
+                        <option value="🎂">🎂 Cumpleaños</option>
+                        <option value="🐾">🐾 Mascotas</option>
+                        <option value="🏠">🏠 Hogar</option>
+                        <option value="⭐">⭐ Favoritos</option>
+                        <option value="🎵">🎵 Música</option>
+                        <option value="📍">📍 Lugares</option>
+                        <option value="🌿">🌿 Naturaleza</option>
+                        <option value="🎉">🎉 Celebraciones</option>
+                      </select>
+                    </div>
+                    <div class="form-control">
+                      <label for="folder-cover-memory">Fotografía de portada</label>
+                      <select id="folder-cover-memory" name="folderCoverMemory">
+                        <option value="">Usar el icono seleccionado</option>
+                      </select>
+                      <span class="help-text">Se utiliza una foto ya guardada; no se duplica.</span>
+                    </div>
+                    <div class="form-control">
+                      <label for="folder-color">Color de la tarjeta</label>
+                      <select id="folder-color" name="folderColor">
+                        <option value="">Color original</option>
+                        <option value="#F1E5D8">Beige</option>
+                        <option value="#E2EBDD">Verde suave</option>
+                        <option value="#DFE8F2">Celeste suave</option>
+                        <option value="#F0E1E9">Rosa suave</option>
+                        <option value="#EEE9D2">Amarillo suave</option>
+                        <option value="#E6E1F0">Lavanda</option>
+                        <option value="#DDEBE8">Verde agua</option>
+                        <option value="#E8DFD6">Arena</option>
+                      </select>
+                    </div>
+                  </div>
+                </details>
                 <div class="form-actions">
-                  <button class="button button-primary" type="submit">Crear carpeta</button>
+                  <button id="folder-submit-button" class="button button-primary" type="submit">Crear carpeta</button>
                   <button id="cancel-folder-button" class="button button-quiet" type="button">Cancelar</button>
                 </div>
                 <p id="folder-form-message" class="form-message" role="status" aria-live="polite"></p>
@@ -371,10 +416,31 @@
             <div class="memories-summary">
               <p id="memories-count" aria-live="polite">Cargando recuerdos...</p>
               <div class="summary-actions">
+                <button id="toggle-memory-selection" class="button button-secondary" type="button" aria-pressed="false">Seleccionar</button>
                 <button id="show-all-memories-button" class="button button-secondary" type="button">Ver todos</button>
                 <button id="clear-filters-button" class="button button-quiet" type="button">Limpiar filtros</button>
               </div>
             </div>
+
+            <section id="memory-selection-toolbar" class="memory-selection-toolbar" aria-label="Acciones para recuerdos seleccionados" hidden>
+              <div class="memory-selection-summary">
+                <strong id="memory-selection-count">0 seleccionados</strong>
+                <button id="select-visible-memories" class="button button-quiet" type="button">Seleccionar visibles</button>
+              </div>
+              <div class="memory-selection-actions">
+                <label class="bulk-move-control">
+                  <span class="visually-hidden">Carpeta de destino</span>
+                  <select id="bulk-move-folder" aria-label="Mover recuerdos seleccionados a una carpeta">
+                    <option value="">Archivos sin carpeta asignada</option>
+                  </select>
+                </label>
+                <button id="bulk-move-memories" class="button button-secondary" type="button">Mover</button>
+                <button id="bulk-add-favorites" class="button button-secondary" type="button">A favoritos</button>
+                <button id="bulk-remove-favorites" class="button button-quiet" type="button">Quitar favoritos</button>
+                <button id="bulk-delete-memories" class="button button-danger" type="button">Eliminar</button>
+                <button id="cancel-memory-selection" class="button button-quiet" type="button">Cancelar</button>
+              </div>
+            </section>
 
             <div id="active-folder-heading" class="active-folder-heading" hidden>
               <h2 id="active-folder-title"></h2>
@@ -470,8 +536,17 @@
             <button id="photo-viewer-close" class="photo-viewer-button photo-viewer-close" type="button" aria-label="Cerrar foto" title="Cerrar">×</button>
           </div>
         </div>
-        <p id="photo-viewer-caption" class="photo-viewer-title" aria-live="polite">Foto</p>
+        <div class="photo-viewer-title-row">
+          <p id="photo-viewer-caption" class="photo-viewer-title" aria-live="polite">Foto</p>
+          <span id="photo-viewer-position" class="photo-viewer-position" aria-live="polite" hidden></span>
+        </div>
         <div id="photo-viewer-stage" class="photo-viewer-stage" aria-label="Visor de fotografías">
+          <button id="photo-viewer-prev" class="photo-viewer-nav photo-viewer-nav-prev" type="button" aria-label="Fotografía anterior" title="Anterior" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button id="photo-viewer-next" class="photo-viewer-nav photo-viewer-nav-next" type="button" aria-label="Fotografía siguiente" title="Siguiente" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
           <span id="photo-viewer-loading" class="loading-indicator photo-viewer-loading" aria-hidden="true"></span>
           <span id="photo-viewer-quality-spinner" class="photo-viewer-quality-spinner" role="status" aria-label="Cargando imagen en mayor resolución" hidden></span>
           <p id="photo-viewer-loading-message" class="photo-viewer-loading-message" role="status" aria-live="polite" hidden>Cargando recuerditos ♥</p>

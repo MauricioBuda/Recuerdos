@@ -86,7 +86,10 @@ function apiGetData(idToken) {
       return {
         id: folder.id,
         title: String(folder.title || ""),
-        createdAt: folder.createdAt || ""
+        createdAt: folder.createdAt || "",
+        icon: String(folder.icon || "🖼️"),
+        color: String(folder.color || ""),
+        coverMemoryId: String(folder.coverMemoryId || "")
       };
     }),
     memories: datos.memories.map(function (recuerdo) {
@@ -111,6 +114,26 @@ function apiGetData(idToken) {
   };
 }
 
+function normalizarAparienciaCarpeta_(datos, entrada) {
+  entrada = entrada || {};
+  const icon = String(entrada.icon || "🖼️").trim().slice(0, 16) || "🖼️";
+  const color = String(entrada.color || "").trim();
+  const coverMemoryId = String(entrada.coverMemoryId || "").trim();
+
+  if (color && !/^#[0-9a-f]{6}$/i.test(color)) {
+    throw new Error("El color de la carpeta no tiene un formato válido.");
+  }
+
+  if (coverMemoryId) {
+    const portada = datos.memories.find(function (recuerdo) { return recuerdo.id === coverMemoryId; });
+    if (!portada || (portada.mediaType || "") !== "image" || !portada.driveFileId) {
+      throw new Error("La fotografía elegida como portada ya no está disponible.");
+    }
+  }
+
+  return { icon: icon, color: color, coverMemoryId: coverMemoryId };
+}
+
 function apiSaveFolder(idToken, entrada) {
   verificarUsuarioFirebase_(idToken);
   entrada = entrada || {};
@@ -125,14 +148,54 @@ function apiSaveFolder(idToken, entrada) {
     });
     if (existe) throw new Error("Ya existe una carpeta con ese nombre.");
 
+    const apariencia = normalizarAparienciaCarpeta_(datos, entrada);
     const folder = {
       id: String(entrada.id || Utilities.getUuid()),
       title: title,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      icon: apariencia.icon,
+      color: apariencia.color,
+      coverMemoryId: apariencia.coverMemoryId
     };
     datos.folders.push(folder);
     escribirDatos_(datos);
     return folder;
+  });
+}
+
+function apiUpdateFolder(idToken, entrada) {
+  verificarUsuarioFirebase_(idToken);
+  entrada = entrada || {};
+  const id = String(entrada.id || "").trim();
+  const title = String(entrada.title || "").trim();
+  if (!id) throw new Error("Falta el identificador de la carpeta.");
+  if (!title) throw new Error("El nombre de la carpeta no puede quedar vacío.");
+  if (title.length > 100) throw new Error("El nombre de la carpeta supera los 100 caracteres.");
+
+  return conBloqueo_(function () {
+    const datos = leerDatos_();
+    const folder = datos.folders.find(function (item) { return item.id === id; });
+    if (!folder) throw new Error("La carpeta ya no existe.");
+    const duplicada = datos.folders.some(function (item) {
+      return item.id !== id && String(item.title || "").toLowerCase() === title.toLowerCase();
+    });
+    if (duplicada) throw new Error("Ya existe una carpeta con ese nombre.");
+
+    const apariencia = normalizarAparienciaCarpeta_(datos, entrada);
+    folder.title = title;
+    folder.icon = apariencia.icon;
+    folder.color = apariencia.color;
+    folder.coverMemoryId = apariencia.coverMemoryId;
+    folder.updatedAt = new Date().toISOString();
+    escribirDatos_(datos);
+    return {
+      id: folder.id,
+      title: folder.title,
+      createdAt: folder.createdAt || "",
+      icon: folder.icon,
+      color: folder.color,
+      coverMemoryId: folder.coverMemoryId
+    };
   });
 }
 
@@ -196,6 +259,8 @@ function apiSaveMemory(idToken, entrada) {
     ? null
     : String(entrada.generalDescription || "").trim();
   const memoryDate = String(entrada.memoryDate || "");
+  const idempotencyKey = String(entrada.idempotencyKey || "").trim();
+  if (idempotencyKey.length > 120) throw new Error("El identificador de reintento no es válido.");
   if (entrada.isFavorite !== undefined && typeof entrada.isFavorite !== "boolean") {
     throw new Error("El estado de favorito debe ser verdadero o falso.");
   }
@@ -221,12 +286,22 @@ function apiSaveMemory(idToken, entrada) {
 
   return conBloqueo_(function () {
     const datos = leerDatos_();
+    const index = datos.memories.findIndex(function (recuerdo) { return recuerdo.id === id; });
+    const existente = index >= 0 ? datos.memories[index] : null;
+
+    // Idempotencia: si el servidor ya guardó este mismo intento pero la
+    // respuesta no llegó al navegador, el reintento devuelve el registro
+    // existente y nunca vuelve a crear otro archivo en Drive. Se comprueba
+    // antes de validar la carpeta para permitir recuperar una respuesta
+    // perdida aunque la carpeta se haya reorganizado después.
+    if (existente && idempotencyKey && existente.lastUploadKey === idempotencyKey) {
+      return existente;
+    }
+
     if (folderId && !datos.folders.some(function (folder) { return folder.id === folderId; })) {
       throw new Error("La carpeta seleccionada ya no existe. Actualizá la aplicación.");
     }
 
-    const index = datos.memories.findIndex(function (recuerdo) { return recuerdo.id === id; });
-    const existente = index >= 0 ? datos.memories[index] : null;
     if (entrada.isEdit === true && !existente) throw new Error("El recuerdo a editar no existe.");
     if (existente && entrada.isEdit !== true) throw new Error("El identificador del recuerdo ya existe.");
 
@@ -296,6 +371,7 @@ function apiSaveMemory(idToken, entrada) {
       isFavorite: entrada.isFavorite === undefined
         ? Boolean(existente && existente.isFavorite === true)
         : entrada.isFavorite,
+      lastUploadKey: idempotencyKey || (existente ? String(existente.lastUploadKey || "") : ""),
       uploadedAt: existente ? existente.uploadedAt : ahora,
       updatedAt: ahora
     };
@@ -369,9 +445,12 @@ function apiDeleteMemory(idToken, id) {
   return conBloqueo_(function () {
     const datos = leerDatos_();
     const index = datos.memories.findIndex(function (item) { return item.id === id; });
-    if (index < 0) throw new Error("El recuerdo ya no existe.");
+    if (index < 0) return { ok: true, id: id, alreadyDeleted: true };
     const recuerdo = datos.memories[index];
     datos.memories.splice(index, 1);
+    datos.folders.forEach(function (folder) {
+      if (folder.coverMemoryId === id) folder.coverMemoryId = "";
+    });
     escribirDatos_(datos);
     if (recuerdo.driveFileId) enviarArchivoAlaPapeleraSiEsNuestro_(recuerdo.driveFileId);
     if (recuerdo.optimizedDriveFileId) enviarArchivoAlaPapeleraSiEsNuestro_(recuerdo.optimizedDriveFileId);

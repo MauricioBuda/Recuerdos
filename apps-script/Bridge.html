@@ -79,6 +79,9 @@
               case "save-folder":
                 runner.apiSaveFolder(token, payload);
                 break;
+              case "update-folder":
+                runner.apiUpdateFolder(token, payload);
+                break;
               case "rename-folder":
                 runner.apiRenameFolder(token, payload.id, payload.title);
                 break;
