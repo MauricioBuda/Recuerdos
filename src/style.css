@@ -2792,3 +2792,208 @@ body.is-global-loading {
   .folder-card-info .folder-card-title { font-size: .94rem; }
   .folder-card-info .folder-card-meta { font-size: .76rem; }
 }
+
+/* Visores de captura: la cámara y el audio ocupan la pantalla solo al activarse. */
+.capture-panel-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.capture-panel-heading h2 {
+  min-width: 0;
+}
+.capture-widget-close {
+  min-height: 36px;
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.global-loading-overlay.is-capture-mode .global-loading-card {
+  width: min(680px, calc(100vw - 28px));
+}
+.global-loading-overlay.is-capture-mode .global-loading-content {
+  padding-top: 16px;
+}
+.global-loading-overlay.is-capture-mode .capture-panel {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: clamp(16px, 3vw, 24px);
+  border-radius: 18px;
+}
+.global-loading-overlay.is-capture-mode .capture-preview {
+  min-height: 0;
+}
+.global-loading-overlay.is-capture-mode .camera-preview {
+  width: 100%;
+  max-height: min(52vh, 520px);
+  max-height: min(52dvh, 520px);
+  object-fit: contain;
+}
+.global-loading-overlay.is-capture-mode .button-row {
+  align-items: stretch;
+}
+.global-loading-overlay.is-capture-mode .button-row .button {
+  flex: 1 1 auto;
+}
+@media (max-width: 560px) {
+  .global-loading-overlay.is-capture-mode .global-loading-card {
+    width: calc(100vw - 20px);
+  }
+  .global-loading-overlay.is-capture-mode .global-loading-content {
+    max-height: calc(100dvh - 28px);
+    padding: 10px 10px 14px;
+  }
+  .global-loading-overlay.is-capture-mode .capture-panel {
+    padding: 14px;
+  }
+  .capture-panel-heading {
+    align-items: flex-start;
+  }
+  .capture-widget-close {
+    min-height: 34px;
+    padding: 7px 9px;
+    font-size: 11px;
+  }
+  .global-loading-overlay.is-capture-mode .button-row .button {
+    flex: 1 1 calc(50% - 7px);
+  }
+}
+
+/* El encabezado de la carpeta queda visible mientras se recorren sus recuerdos. */
+:root {
+  --sticky-header-height: 72px;
+  --sticky-navigation-height: 70px;
+}
+.active-folder-heading {
+  position: sticky;
+  top: calc(var(--sticky-header-height) + var(--sticky-navigation-height) + 8px);
+  z-index: 8;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid rgb(228 222 211 / 72%);
+  border-radius: 13px;
+  background: rgb(247 245 240 / 78%);
+  box-shadow: 0 5px 18px rgb(53 43 32 / 5%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  scroll-margin-top: calc(var(--sticky-header-height) + var(--sticky-navigation-height) + 12px);
+}
+.active-folder-heading h2 {
+  min-width: 0;
+  overflow: hidden;
+  font-size: clamp(18px, 3vw, 24px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.active-folder-top-button {
+  display: inline-flex;
+  min-height: 34px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 11px;
+  border: 1px solid rgb(118 90 74 / 22%);
+  border-radius: 999px;
+  background: rgb(255 254 250 / 64%);
+  color: var(--color-primary-hover);
+  font-size: 11px;
+  font-weight: 650;
+  opacity: .82;
+  transition: opacity 160ms ease, background 160ms ease;
+}
+.active-folder-top-button:hover,
+.active-folder-top-button:focus-visible {
+  background: #fffefa;
+  opacity: 1;
+}
+.memory-card.is-recently-updated {
+  outline: 2px solid rgb(118 90 74 / 45%);
+  outline-offset: 3px;
+  transition: outline-color 220ms ease;
+}
+@media (max-width: 600px) {
+  :root {
+    --sticky-header-height: 62px;
+    --sticky-navigation-height: 62px;
+  }
+  .active-folder-heading {
+    gap: 7px;
+    padding: 8px 9px;
+  }
+  .active-folder-heading h2 {
+    font-size: 18px;
+  }
+  .active-folder-top-button {
+    min-height: 31px;
+    padding: 6px 8px;
+    font-size: 10px;
+  }
+}
+@media (max-width: 360px) {
+  .active-folder-heading {
+    align-items: flex-start;
+  }
+  .active-folder-heading h2 {
+    font-size: 16px;
+  }
+  .active-folder-top-button {
+    max-width: 132px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+}
+
+/* Acceso discreto para volver al inicio desde cualquier punto de la página. */
+.scroll-to-top-button {
+  position: fixed;
+  right: max(15px, calc((100vw - var(--content-width)) / 2));
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  display: inline-grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgb(118 90 74 / 22%);
+  border-radius: 50%;
+  background: rgb(255 254 250 / 76%);
+  color: var(--color-primary);
+  box-shadow: 0 4px 15px rgb(53 43 32 / 9%);
+  opacity: .62;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: opacity 160ms ease, transform 160ms ease, background 160ms ease;
+}
+.scroll-to-top-button:hover,
+.scroll-to-top-button:focus-visible {
+  background: #fffefa;
+  opacity: .96;
+  transform: translateY(-2px);
+}
+.scroll-to-top-button svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (max-width: 600px) {
+  .scroll-to-top-button {
+    right: 12px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    width: 38px;
+    height: 38px;
+    opacity: .55;
+  }
+}

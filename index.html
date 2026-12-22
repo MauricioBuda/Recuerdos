@@ -163,11 +163,16 @@
                 <legend>Crear algo ahora</legend>
 
                 <div class="capture-grid">
-                  <div class="capture-panel">
-                    <h2>Usar la cámara</h2>
+                  <div id="camera-capture-panel" class="capture-panel">
+                    <div class="capture-panel-heading">
+                      <h2>Usar la cámara</h2>
+                      <button id="close-camera-widget" class="button button-quiet capture-widget-close" type="button" hidden>
+                        Volver al formulario
+                      </button>
+                    </div>
                     <p>Activá la cámara para sacar una foto o grabar un video.</p>
 
-                    <div class="capture-preview">
+                    <div id="camera-capture-preview" class="capture-preview" hidden>
                       <video
                         id="camera-preview"
                         class="camera-preview"
@@ -202,8 +207,13 @@
                     <canvas id="photo-canvas" hidden></canvas>
                   </div>
 
-                  <div class="capture-panel">
-                    <h2>Grabar un audio</h2>
+                  <div id="audio-capture-panel" class="capture-panel">
+                    <div class="capture-panel-heading">
+                      <h2>Grabar un audio</h2>
+                      <button id="close-audio-widget" class="button button-quiet capture-widget-close" type="button" hidden>
+                        Volver al formulario
+                      </button>
+                    </div>
                     <p>Grabá una voz, un mensaje o un sonido para guardar.</p>
 
                     <div class="audio-status">
@@ -483,6 +493,9 @@
 
             <div id="active-folder-heading" class="active-folder-heading" hidden>
               <h2 id="active-folder-title"></h2>
+              <button id="active-folder-top-button" class="active-folder-top-button" type="button" hidden>
+                Volver al inicio de la carpeta
+              </button>
             </div>
 
             <div id="memories-loading" class="state-message" role="status" aria-live="polite">
@@ -513,6 +526,10 @@
       <footer class="site-footer">
         <p>Un espacio privado para lo que queremos recordar.</p>
       </footer>
+
+      <button id="scroll-to-top-button" class="scroll-to-top-button" type="button" aria-label="Volver al inicio de la página" title="Volver al inicio" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
+      </button>
     </div>
 
     <!-- Confirmación previa a eliminar -->

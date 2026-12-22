@@ -89,6 +89,8 @@ const elements = {
   filtersContent: $("#filters-content"),
   activeFolderHeading: $("#active-folder-heading"),
   activeFolderTitle: $("#active-folder-title"),
+  activeFolderTopButton: $("#active-folder-top-button"),
+  scrollToTopButton: $("#scroll-to-top-button"),
 
   showAllMemoriesButton: $("#show-all-memories-button"),
   toggleMemorySelection: $("#toggle-memory-selection"),
@@ -131,7 +133,9 @@ const elements = {
 
 
   cameraPreview: $("#camera-preview"),
-
+  cameraCapturePreview: $("#camera-capture-preview"),
+  cameraCapturePanel: $("#camera-capture-panel"),
+  closeCameraWidgetButton: $("#close-camera-widget"),
   cameraPlaceholder: $("#camera-placeholder"),
 
   photoCanvas: $("#photo-canvas"),
@@ -148,6 +152,8 @@ const elements = {
 
 
 
+  audioCapturePanel: $("#audio-capture-panel"),
+  closeAudioWidgetButton: $("#close-audio-widget"),
   audioStatusIndicator: $("#audio-status-indicator"),
 
   audioStatusText: $("#audio-status-text"),
@@ -299,6 +305,7 @@ const state = {
   pendingDeleteId: null,
 
   isEditing: false,
+  isNewMemoryComposerOpen: false,
 
   isSavingMemory: false,
 
@@ -751,9 +758,28 @@ let globalLoadingSnapshot = null;
 let uploadLoadingRelease = null;
 let folderEditorOverlayRelease = null;
 let memoryEditorOverlayRelease = null;
+let cameraWidgetOverlayRelease = null;
+let audioWidgetOverlayRelease = null;
+let scrollTopVisibilityFrame = 0;
 
-function beginGlobalLoading(message = "Procesando…", { contentElement = null, editorMode = false } = {}) {
-  const token = { released: false, contentElement, editorMode, placeholder: null, originalHidden: contentElement?.hidden ?? false };
+function beginGlobalLoading(message = "Procesando…", {
+  contentElement = null,
+  editorMode = false,
+  hideElements = [],
+  captureMode = false,
+} = {}) {
+  const hiddenElementStates = hideElements
+    .filter((element) => element instanceof HTMLElement && element !== contentElement)
+    .map((element) => ({ element, hidden: element.hidden, inert: element.inert }));
+  const token = {
+    released: false,
+    contentElement,
+    editorMode,
+    captureMode,
+    placeholder: null,
+    originalHidden: contentElement?.hidden ?? false,
+    hiddenElementStates,
+  };
 
   if (!globalLoadingSnapshot) {
     const app = elements.appRoot;
@@ -782,6 +808,7 @@ function beginGlobalLoading(message = "Procesando…", { contentElement = null, 
     elements.globalLoadingContent.append(contentElement);
     if (elements.globalLoadingOverlay) {
       elements.globalLoadingOverlay.classList.toggle("is-editor-mode", Boolean(editorMode));
+      elements.globalLoadingOverlay.classList.toggle("is-capture-mode", Boolean(captureMode));
     }
     if (elements.globalLoadingBasic) elements.globalLoadingBasic.hidden = Boolean(!editorMode);
   } else if (elements.globalLoadingBasic) {
@@ -789,6 +816,11 @@ function beginGlobalLoading(message = "Procesando…", { contentElement = null, 
     elements.globalLoadingOverlay?.classList.remove("is-editor-mode");
     if (elements.globalLoadingContent) elements.globalLoadingContent.hidden = true;
   }
+
+  hiddenElementStates.forEach(({ element }) => {
+    element.hidden = true;
+    element.inert = true;
+  });
 
   return () => {
     if (token.released) return;
@@ -800,12 +832,19 @@ function beginGlobalLoading(message = "Procesando…", { contentElement = null, 
       contentElement.hidden = token.originalHidden;
     }
 
+    hiddenElementStates.forEach(({ element, hidden, inert }) => {
+      element.hidden = hidden;
+      element.inert = inert;
+    });
+
+    if (captureMode) elements.globalLoadingOverlay?.classList.remove("is-capture-mode");
+
     globalLoadingCount = Math.max(0, globalLoadingCount - 1);
     if (globalLoadingCount > 0) return;
 
     if (elements.globalLoadingOverlay) {
       elements.globalLoadingOverlay.hidden = true;
-      elements.globalLoadingOverlay.classList.remove("is-editor-mode");
+      elements.globalLoadingOverlay.classList.remove("is-editor-mode", "is-capture-mode");
     }
     if (elements.globalLoadingBasic) elements.globalLoadingBasic.hidden = false;
     if (elements.globalLoadingContent) {
@@ -850,7 +889,7 @@ function closeMemoryEditorOverlay() {
   release();
 }
 
-function openMemoryEditorOverlay(message = "Editando un recuerdo…") {
+function openMemoryEditorOverlay(message = "Editando un recuerdo…", focusElement = null) {
   closeMemoryEditorOverlay();
   if (!elements.memoryForm) return;
   memoryEditorOverlayRelease = beginGlobalLoading(message, {
@@ -858,11 +897,78 @@ function openMemoryEditorOverlay(message = "Editando un recuerdo…") {
     editorMode: true,
   });
   window.requestAnimationFrame(() => {
-    const firstField = elements.existingFileDescriptionControl?.hidden
+    const firstField = focusElement || (elements.existingFileDescriptionControl?.hidden
       ? elements.description
-      : elements.existingFileDescription;
+      : elements.existingFileDescription);
     firstField?.focus({ preventScroll: true });
   });
+}
+
+function hasNewMemoryDraft() {
+  if (state.isEditing) return false;
+  return Boolean(
+    state.selectedFiles.length ||
+    elements.description?.value.trim() ||
+    elements.memoryDate?.value ||
+    elements.memoryFolder?.value
+  );
+}
+
+function openNewMemoryComposerOverlay(focusElement = document.activeElement) {
+  if (state.isEditing || state.isSavingMemory || state.isNewMemoryComposerOpen || !hasNewMemoryDraft()) return;
+  state.isNewMemoryComposerOpen = true;
+  if (elements.cancelEditButton) {
+    elements.cancelEditButton.hidden = false;
+    elements.cancelEditButton.textContent = "Cancelar carga";
+  }
+  openMemoryEditorOverlay("Preparando un nuevo recuerdo…", focusElement);
+}
+
+function maybeOpenNewMemoryComposerOverlay() {
+  if (cameraWidgetOverlayRelease || audioWidgetOverlayRelease) return;
+  if (!hasNewMemoryDraft()) return;
+  openNewMemoryComposerOverlay();
+}
+
+function openCaptureWidgetOverlay(kind, message) {
+  const isCamera = kind === "camera";
+  const panel = isCamera ? elements.cameraCapturePanel : elements.audioCapturePanel;
+  if (!panel) return;
+  if (isCamera && cameraWidgetOverlayRelease) return;
+  if (!isCamera && audioWidgetOverlayRelease) return;
+  if (isCamera && audioWidgetOverlayRelease) closeAudioWidgetOverlay();
+  if (!isCamera && cameraWidgetOverlayRelease) closeCameraWidgetOverlay();
+
+  const closeButton = isCamera ? elements.closeCameraWidgetButton : elements.closeAudioWidgetButton;
+  const hideElements = elements.globalLoadingContent?.contains(elements.memoryForm)
+    ? [elements.memoryForm]
+    : [];
+  const release = beginGlobalLoading(message, {
+    contentElement: panel,
+    editorMode: true,
+    captureMode: true,
+    hideElements,
+  });
+  panel.classList.add("is-focused-capture-widget");
+  if (closeButton) closeButton.hidden = false;
+  if (isCamera) cameraWidgetOverlayRelease = release;
+  else audioWidgetOverlayRelease = release;
+}
+
+function closeCameraWidgetOverlay() {
+  if (elements.closeCameraWidgetButton) elements.closeCameraWidgetButton.hidden = true;
+  elements.cameraCapturePanel?.classList.remove("is-focused-capture-widget");
+  const release = cameraWidgetOverlayRelease;
+  cameraWidgetOverlayRelease = null;
+  release?.();
+}
+
+function closeAudioWidgetOverlay() {
+  if (elements.closeAudioWidgetButton) elements.closeAudioWidgetButton.hidden = true;
+  elements.audioCapturePanel?.classList.remove("is-focused-capture-widget");
+  const release = audioWidgetOverlayRelease;
+  audioWidgetOverlayRelease = null;
+  release?.();
 }
 
 function setUploadInteractionLock(active) {
@@ -2099,6 +2205,7 @@ function addFiles(fileList) {
   updateSelectedFiles();
   void updateMemoryDateSuggestion();
   setMessage(elements.formMessage, "");
+  maybeOpenNewMemoryComposerOverlay();
 }
 
 function clearFileInputs() {
@@ -2414,6 +2521,7 @@ async function startCamera() {
   try {
 
     stopCamera();
+    openCaptureWidgetOverlay("camera", "Preparando la cámara…");
 
     state.cameraStream = await navigator.mediaDevices.getUserMedia({
 
@@ -2427,6 +2535,7 @@ async function startCamera() {
 
     elements.cameraPreview.srcObject = state.cameraStream;
 
+    elements.cameraCapturePreview.hidden = false;
     elements.cameraPreview.hidden = false;
 
     elements.cameraPlaceholder.hidden = true;
@@ -2446,6 +2555,7 @@ async function startCamera() {
   } catch (error) {
 
     console.error("No se pudo activar la cámara:", error);
+    stopCamera();
 
     setMessage(
 
@@ -2522,6 +2632,8 @@ function takePhoto() {
       });
 
       addFiles([file]);
+      stopCamera();
+      maybeOpenNewMemoryComposerOverlay();
 
       setMessage(elements.formMessage, "Foto agregada a los archivos seleccionados.");
 
@@ -2618,6 +2730,8 @@ function startVideoRecording() {
       setButtonDisabled(elements.startVideoButton, false);
 
       setButtonDisabled(elements.stopVideoButton, true);
+      stopCamera();
+      maybeOpenNewMemoryComposerOverlay();
 
     });
 
@@ -2681,6 +2795,7 @@ function stopCamera() {
 
   }
 
+  if (elements.cameraCapturePreview) elements.cameraCapturePreview.hidden = true;
   if (elements.cameraPlaceholder) elements.cameraPlaceholder.hidden = false;
 
 
@@ -2694,12 +2809,14 @@ function stopCamera() {
   setButtonDisabled(elements.stopVideoButton, true);
 
   setButtonDisabled(elements.stopCameraButton, true);
+  closeCameraWidgetOverlay();
 
 }
 
 
 
 elements.startCameraButton?.addEventListener("click", startCamera);
+elements.closeCameraWidgetButton?.addEventListener("click", stopCamera);
 
 elements.takePhotoButton?.addEventListener("click", takePhoto);
 
@@ -2729,6 +2846,7 @@ async function startAudioRecording() {
 
   try {
 
+    openCaptureWidgetOverlay("audio", "Preparando la grabación de audio…");
     state.audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
     state.audioChunks = [];
@@ -2808,6 +2926,8 @@ async function startAudioRecording() {
       elements.audioStatusIndicator.classList.remove("is-recording");
 
       elements.audioStatusText.textContent = "Grabación terminada";
+      closeAudioWidgetOverlay();
+      maybeOpenNewMemoryComposerOverlay();
 
     });
 
@@ -2832,6 +2952,7 @@ async function startAudioRecording() {
     stopStream(state.audioStream);
 
     state.audioStream = null;
+    closeAudioWidgetOverlay();
 
     setMessage(
 
@@ -2874,6 +2995,13 @@ function stopAudioRecording() {
 elements.startAudioButton?.addEventListener("click", startAudioRecording);
 
 elements.stopAudioButton?.addEventListener("click", stopAudioRecording);
+elements.closeAudioWidgetButton?.addEventListener("click", () => {
+  if (state.audioRecorder && state.audioRecorder.state !== "inactive") {
+    stopAudioRecording();
+    return;
+  }
+  closeAudioWidgetOverlay();
+});
 
 
 
@@ -4025,6 +4153,7 @@ function resetForm() {
   state.editingSaveKey = "";
 
   state.isEditing = false;
+  state.isNewMemoryComposerOpen = false;
 
   setMemoryEditingMode(false);
 
@@ -4035,6 +4164,7 @@ function resetForm() {
   elements.saveButton.textContent = "Guardar recuerdo";
 
   elements.cancelEditButton.hidden = true;
+  elements.cancelEditButton.textContent = "Cancelar edición";
 
   stopUploadFriendlyMessages();
   elements.uploadFriendlyMessage && (elements.uploadFriendlyMessage.textContent = "Inmortalizando recuerdos ♥");
@@ -4197,7 +4327,7 @@ async function retrySelectedFileUpload(entryId) {
     return;
   }
 
-  if (state.isEditing) closeMemoryEditorOverlay();
+  if (state.isEditing || state.isNewMemoryComposerOpen) closeMemoryEditorOverlay();
   state.isSavingMemory = true;
   elements.uploadProgressArea.hidden = false;
   elements.uploadProgressArea.classList.remove("has-error");
@@ -4223,8 +4353,8 @@ async function retrySelectedFileUpload(entryId) {
     setUploadInteractionLock(false);
     elements.uploadProgressArea.hidden = true;
     state.isSavingMemory = false;
-    if (state.isEditing && !memoryEditorOverlayRelease) {
-      openMemoryEditorOverlay("El recuerdo sigue en edición…");
+    if ((state.isEditing || state.isNewMemoryComposerOpen) && !memoryEditorOverlayRelease) {
+      openMemoryEditorOverlay(state.isEditing ? "El recuerdo sigue en edición…" : "Seguimos preparando tu recuerdo…");
     }
   }
 }
@@ -4249,12 +4379,13 @@ async function saveMemory(event) {
 
     const { folderId, description, editingId } = formData;
     const existing = editingId ? state.memories.find((item) => item.id === editingId) : null;
+    const editedMemoryId = existing?.id || "";
     if (editingId && !existing) {
       setMessage(elements.formMessage, "No encontramos el recuerdo que querés editar. Actualizá la lista e intentá de nuevo.", "error");
       return;
     }
 
-    if (state.isEditing) closeMemoryEditorOverlay();
+    if (memoryEditorOverlayRelease) closeMemoryEditorOverlay();
 
     elements.uploadProgressArea.hidden = false;
     elements.uploadProgressArea.classList.remove("has-error");
@@ -4423,7 +4554,11 @@ async function saveMemory(event) {
           ? "Listo. Los originales se guardaron; algunas versiones optimizadas no pudieron generarse."
           : "Listo. El recuerdo quedó guardado en Google Drive.",
         "success");
-      document.querySelector("#recuerdos")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (editedMemoryId) {
+        scrollToMemoryCard(editedMemoryId);
+      } else {
+        document.querySelector("#recuerdos")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
     elements.uploadProgressArea.hidden = true;
 
@@ -4450,13 +4585,27 @@ async function saveMemory(event) {
       elements.uploadProgressArea.hidden = true;
     }
     state.isSavingMemory = false;
-    if (state.isEditing && !memoryEditorOverlayRelease) {
-      openMemoryEditorOverlay("El recuerdo sigue en edición…");
+    if ((state.isEditing || state.isNewMemoryComposerOpen) && !memoryEditorOverlayRelease) {
+      openMemoryEditorOverlay(state.isEditing
+        ? "El recuerdo sigue en edición…"
+        : "Seguimos preparando tu recuerdo…");
     }
   }
 }
 
 elements.memoryForm?.addEventListener("submit", saveMemory);
+
+function handleNewMemoryDraftFieldChange(event) {
+  if (state.isEditing || state.isSavingMemory || state.isNewMemoryComposerOpen) return;
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !elements.memoryForm?.contains(target)) return;
+  window.queueMicrotask(() => {
+    if (hasNewMemoryDraft()) openNewMemoryComposerOverlay(target);
+  });
+}
+
+elements.memoryForm?.addEventListener("input", handleNewMemoryDraftFieldChange);
+elements.memoryForm?.addEventListener("change", handleNewMemoryDraftFieldChange);
 
 
 
@@ -5721,9 +5870,40 @@ async function toggleMemoryFavorite(memoryId, button) {
 }
 
 
+function scrollToMemoryCard(memoryId) {
+  const findCard = () => [...(elements.memoriesGrid?.querySelectorAll(".memory-card[data-memory-id]") || [])]
+    .find((card) => card.dataset.memoryId === memoryId);
+
+  let card = findCard();
+  if (!card) {
+    const memory = state.memories.find((item) => item.id === memoryId);
+    if (!memory) return;
+    elements.search.value = "";
+    elements.filterScope.value = "all";
+    elements.filterType.value = "";
+    if (state.activeFolderId !== "all" && state.activeFolderId !== memory.folderId) {
+      state.activeFolderId = memory.folderId || "unorganized";
+    }
+    renderMemories();
+    card = findCard();
+  }
+
+  if (!card) {
+    document.querySelector("#recuerdos")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+
+  window.requestAnimationFrame(() => {
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.add("is-recently-updated");
+    window.setTimeout(() => card.classList.remove("is-recently-updated"), 1800);
+  });
+}
+
 function renderMemoryCard(memory) {
 
   const card = makeElement("article", "memory-card");
+  card.dataset.memoryId = memory.id;
 
   card.append(renderMemoryMedia(memory));
 
@@ -6131,6 +6311,10 @@ function renderMemories() {
   if (elements.activeFolderTitle) {
     elements.activeFolderTitle.textContent = showActiveFolderTitle ? activeFolderTitle : "";
   }
+  if (elements.activeFolderTopButton) {
+    const isBrowsingFolder = scope !== "favorites" && state.activeFolderId !== "all" && Boolean(activeFolderTitle);
+    elements.activeFolderTopButton.hidden = !isBrowsingFolder;
+  }
 
   const sectionTitle = $("#memories-title");
   if (sectionTitle) {
@@ -6177,6 +6361,45 @@ function handleSearchChange() {
 }
 
 elements.search?.addEventListener("input", handleSearchChange);
+function scrollToActiveFolderStart() {
+  const firstMemory = elements.memoriesGrid?.querySelector(".memory-card");
+  const emptyState = elements.memoriesEmpty && !elements.memoriesEmpty.hidden
+    ? elements.memoriesEmpty
+    : null;
+  const target = firstMemory || emptyState || elements.activeFolderHeading;
+  if (!target) return;
+
+  const headerHeight = $(".site-header")?.getBoundingClientRect().height || 0;
+  const navigationHeight = $(".main-navigation")?.getBoundingClientRect().height || 0;
+  const folderHeadingHeight = elements.activeFolderHeading && !elements.activeFolderHeading.hidden
+    ? elements.activeFolderHeading.getBoundingClientRect().height
+    : 0;
+  const topOffset = headerHeight + navigationHeight + folderHeadingHeight + 18;
+  const targetTop = window.scrollY + target.getBoundingClientRect().top - topOffset;
+
+  window.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+}
+
+elements.activeFolderTopButton?.addEventListener("click", scrollToActiveFolderStart);
+
+function updateScrollToTopButton() {
+  if (!elements.scrollToTopButton) return;
+  elements.scrollToTopButton.hidden = window.scrollY < 420;
+}
+
+window.addEventListener("scroll", () => {
+  if (scrollTopVisibilityFrame) return;
+  scrollTopVisibilityFrame = window.requestAnimationFrame(() => {
+    scrollTopVisibilityFrame = 0;
+    updateScrollToTopButton();
+  });
+}, { passive: true });
+
+elements.scrollToTopButton?.addEventListener("click", () => {
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+updateScrollToTopButton();
+
 elements.search?.addEventListener("change", handleSearchChange);
 
 elements.filterScope?.addEventListener("change", () => {
