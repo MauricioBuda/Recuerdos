@@ -621,7 +621,9 @@ function setUploadSectionExpanded(expanded) {
   const content = elements.uploadSectionContent;
   const toggle = elements.uploadSectionToggle;
   const transitionId = ++uploadSectionTransitionId;
-  const transitionDuration = 900;
+  // Debe coincidir con el max-height de 1100 ms definido en style.css.
+  // El formulario colapsa antes de desplazar a la tarjeta editada.
+  const transitionDuration = 1100;
 
   if (uploadSectionTransitionTimer !== null) {
     window.clearTimeout(uploadSectionTransitionTimer);
@@ -4555,7 +4557,7 @@ async function saveMemory(event) {
           : "Listo. El recuerdo quedó guardado en Google Drive.",
         "success");
       if (editedMemoryId) {
-        scrollToMemoryCard(editedMemoryId);
+        await scrollToMemoryCard(editedMemoryId);
       } else {
         document.querySelector("#recuerdos")?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
@@ -5870,14 +5872,58 @@ async function toggleMemoryFavorite(memoryId, button) {
 }
 
 
-function scrollToMemoryCard(memoryId) {
+function waitForUploadSectionCollapse() {
+  const content = elements.uploadSectionContent;
+  const toggle = elements.uploadSectionToggle;
+  if (!content || !toggle || toggle.getAttribute("aria-expanded") !== "false" || content.hidden) {
+    return Promise.resolve();
+  }
+
+  // El scroll debe esperar a que termine el colapso visual del formulario.
+  // Si no se espera, la altura del contenido cambia mientras el navegador
+  // anima scrollIntoView y el destino termina desplazado hacia otra tarjeta.
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    return new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+  }
+
+  return new Promise((resolve) => {
+    let finished = false;
+    let fallbackTimer = 0;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      content.removeEventListener("transitionend", onTransitionEnd);
+      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+      resolve();
+    };
+
+    const onTransitionEnd = (event) => {
+      if (event.target === content && event.propertyName === "max-height") finish();
+    };
+
+    content.addEventListener("transitionend", onTransitionEnd);
+    // Respaldo por si el navegador no emite transitionend (p. ej. cambio de pestaña).
+    fallbackTimer = window.setTimeout(finish, 1300);
+  });
+}
+
+async function scrollToMemoryCard(memoryId) {
+  const memory = state.memories.find((item) => item.id === memoryId);
+  if (!memory) return;
+
+  // resetForm() inicia el colapso del formulario de carga. Esperamos a que
+  // termine porque está por encima de la galería y modifica su posición vertical.
+  await waitForUploadSectionCollapse();
+  await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+
   const findCard = () => [...(elements.memoriesGrid?.querySelectorAll(".memory-card[data-memory-id]") || [])]
-    .find((card) => card.dataset.memoryId === memoryId);
+    .find((card) => card.dataset.memoryId === String(memoryId));
 
   let card = findCard();
   if (!card) {
-    const memory = state.memories.find((item) => item.id === memoryId);
-    if (!memory) return;
+    // Si los filtros actuales ocultan el recuerdo editado, los ajustamos para
+    // volver a mostrar exactamente ese registro, sin cambiar su identidad.
     elements.search.value = "";
     elements.filterScope.value = "all";
     elements.filterType.value = "";
@@ -5885,6 +5931,7 @@ function scrollToMemoryCard(memoryId) {
       state.activeFolderId = memory.folderId || "unorganized";
     }
     renderMemories();
+    await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
     card = findCard();
   }
 
@@ -5893,11 +5940,11 @@ function scrollToMemoryCard(memoryId) {
     return;
   }
 
-  window.requestAnimationFrame(() => {
-    card.scrollIntoView({ behavior: "smooth", block: "center" });
-    card.classList.add("is-recently-updated");
-    window.setTimeout(() => card.classList.remove("is-recently-updated"), 1800);
-  });
+  // Calcular el destino después de que el layout quedó estable evita que
+  // imágenes, filtros o la animación del formulario alteren la tarjeta objetivo.
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  card.classList.add("is-recently-updated");
+  window.setTimeout(() => card.classList.remove("is-recently-updated"), 1800);
 }
 
 function renderMemoryCard(memory) {
