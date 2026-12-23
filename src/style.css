@@ -2039,7 +2039,12 @@ min-height: 84px;
 }
 
 .favorites-toast.is-error {
+  width: min(460px, calc(100vw - 32px));
+  border-radius: 15px;
   background: #8f3038;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @keyframes favorites-toast-enter {
@@ -2996,4 +3001,236 @@ body.is-global-loading {
     height: 38px;
     opacity: .55;
   }
+}
+
+
+/* Orden manual de carpetas: panel aislado, con fondo bloqueado. */
+.folder-management-title-group {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.folder-order-open-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 62%);
+  color: var(--color-primary-hover);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.folder-order-open-button[hidden] { display: none !important; }
+.folder-order-open-button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.folder-order-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgb(36 30 25 / 38%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.folder-order-overlay[hidden] { display: none !important; }
+.folder-order-dialog {
+  display: flex;
+  width: min(680px, calc(100vw - 36px));
+  max-height: min(88vh, 900px);
+  max-height: min(88dvh, 900px);
+  min-height: 0;
+  flex-direction: column;
+  gap: 13px;
+  padding: 22px;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 82%);
+  border-radius: 22px;
+  background: #fffefa;
+  box-shadow: 0 24px 90px rgb(20 16 13 / 32%);
+  color: var(--color-text);
+}
+.folder-order-header {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.folder-order-header .eyebrow { margin: 0 0 4px; }
+.folder-order-header h2 {
+  margin: 0;
+  font-size: clamp(19px, 3vw, 24px);
+  line-height: 1.2;
+}
+.folder-order-description {
+  max-width: 560px;
+  margin: 7px 0 0;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.folder-order-close {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  flex: 0 0 34px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 23px;
+  line-height: 1;
+}
+.folder-order-message {
+  margin: 0;
+  color: var(--color-danger, #a34f49);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.folder-order-message:empty { display: none; }
+.folder-order-message.is-error { padding: 8px 10px; border-radius: 9px; background: #f8e9e6; }
+.folder-order-list {
+  display: grid;
+  min-height: 0;
+  gap: 8px;
+  padding: 2px 5px 2px 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.folder-order-item {
+  display: flex;
+  min-width: 0;
+  min-height: 54px;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 13px;
+  border: 1px solid rgb(65 54 45 / 12%);
+  border-radius: 12px;
+  background: #f2eee8;
+  color: var(--color-text);
+  transition: border-color .14s ease, box-shadow .14s ease, opacity .14s ease, transform .14s ease;
+}
+.folder-order-item[draggable="true"] { cursor: grab; }
+.folder-order-item[draggable="true"]:active { cursor: grabbing; }
+.folder-order-item.is-dragging { opacity: .42; }
+.folder-order-item.is-drop-target {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px rgb(159 123 96 / 20%);
+  transform: translateY(-1px);
+}
+.folder-order-grip {
+  display: inline-flex;
+  width: 24px;
+  flex: 0 0 24px;
+  align-items: center;
+  justify-content: center;
+  color: currentColor;
+  opacity: .56;
+  font-size: 24px;
+  line-height: 1;
+  user-select: none;
+}
+.folder-order-name {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 720;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-order-position {
+  min-width: 26px;
+  color: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: .6;
+  text-align: right;
+}
+.folder-order-mobile-controls { display: none; }
+.folder-order-actions {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 9px;
+  padding-top: 5px;
+  border-top: 1px solid var(--color-border);
+}
+.folder-order-actions .button { min-width: 124px; }
+html.is-folder-order-open,
+body.is-folder-order-open {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+@media (hover: none) and (pointer: coarse) {
+  .folder-order-dialog {
+    width: min(560px, calc(100vw - 20px));
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    gap: 10px;
+    padding: 14px;
+    border-radius: 17px;
+  }
+  .folder-order-header h2 { font-size: 19px; }
+  .folder-order-description { font-size: 12px; }
+  .folder-order-list { gap: 6px; padding: 1px 2px; }
+  .folder-order-item {
+    min-height: 43px;
+    gap: 8px;
+    padding: 5px 9px 5px 12px;
+    border-radius: 10px;
+  }
+  .folder-order-grip,
+  .folder-order-position { display: none; }
+  .folder-order-name { font-size: 13px; }
+  .folder-order-mobile-controls {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 5px;
+  }
+  .folder-order-move-button {
+    display: inline-grid;
+    width: 34px;
+    min-width: 34px;
+    height: 32px;
+    min-height: 32px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgb(65 54 45 / 15%);
+    border-radius: 8px;
+    background: rgb(255 255 255 / 56%);
+    color: inherit;
+    font-size: 19px;
+    font-weight: 750;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .folder-order-move-button:disabled { opacity: .28; cursor: not-allowed; }
+  .folder-order-actions { gap: 8px; padding-top: 9px; }
+  .folder-order-actions .button { min-width: 0; flex: 1 1 0; min-height: 42px; }
+}
+@media (max-width: 380px) and (hover: none) and (pointer: coarse) {
+  .folder-order-dialog { padding: 11px; }
+  .folder-order-item { min-height: 40px; padding-left: 9px; }
+  .folder-order-move-button { width: 31px; min-width: 31px; height: 30px; min-height: 30px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .folder-order-item { transition: none; }
 }

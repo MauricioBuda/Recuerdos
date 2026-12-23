@@ -1,0 +1,5 @@
+Nuestros recuerdos - versión de desarrollo 2026-12-22-v2
+Base: recuerdos-captura-edicion-y-navegacion.zip
+Corrección puntual: al guardar la edición de un recuerdo, esperar el fin del colapso del formulario antes de desplazarse a la tarjeta identificada por el ID exacto del recuerdo editado.
+Se conservan las otras cinco modificaciones y funcionalidades de la versión base.
+No modifica producción. Pendiente de prueba del usuario.

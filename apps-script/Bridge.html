@@ -82,6 +82,9 @@
               case "update-folder":
                 runner.apiUpdateFolder(token, payload);
                 break;
+              case "reorder-folders":
+                runner.apiReorderFolders(token, payload.folderIds);
+                break;
               case "rename-folder":
                 runner.apiRenameFolder(token, payload.id, payload.title);
                 break;

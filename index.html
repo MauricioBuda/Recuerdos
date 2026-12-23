@@ -357,8 +357,12 @@
 
             <section id="folder-management" class="folder-management" aria-labelledby="folder-management-title">
               <div class="folder-management-heading">
-                <div>
+                <div class="folder-management-title-group">
                   <h2 id="folder-management-title">Carpetas</h2>
+                  <button id="folder-order-open-button" class="button button-quiet folder-order-open-button" type="button" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+                    Cambiar orden
+                  </button>
                 </div>
                 <p id="folders-count" class="folder-count" aria-live="polite">Cargando carpetas...</p>
               </div>
@@ -617,6 +621,25 @@
         </div>
       </div>
     </dialog>
+
+    <div id="folder-order-overlay" class="folder-order-overlay" hidden>
+      <section class="folder-order-dialog" role="dialog" aria-modal="true" aria-labelledby="folder-order-title" aria-describedby="folder-order-description">
+        <header class="folder-order-header">
+          <div>
+            <p class="eyebrow">Organización a nuestro gusto</p>
+            <h2 id="folder-order-title">Cambiar orden de carpetas</h2>
+            <p id="folder-order-description" class="folder-order-description">Acomodá las carpetas como te guste. El nuevo orden se verá en los dos dispositivos.</p>
+          </div>
+          <button id="folder-order-close-button" class="button button-quiet folder-order-close" type="button" aria-label="Cerrar y cancelar">×</button>
+        </header>
+        <p id="folder-order-message" class="folder-order-message" role="status" aria-live="polite"></p>
+        <div id="folder-order-list" class="folder-order-list" role="list" aria-label="Orden de carpetas"></div>
+        <footer class="folder-order-actions">
+          <button id="folder-order-cancel-button" class="button button-quiet" type="button">Cancelar</button>
+          <button id="folder-order-save-button" class="button button-primary" type="button">Guardar orden</button>
+        </footer>
+      </section>
+    </div>
 
     <div id="upload-progress-area" class="upload-progress-area upload-progress-overlay" hidden>
       <div class="upload-progress-status">

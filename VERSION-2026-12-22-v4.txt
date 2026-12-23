@@ -1,0 +1,6 @@
+Versión de desarrollo: mensajes de error claros y orientativos.
+Base: recuerdos-orden-manual-carpetas.zip (confirmado por el usuario).
+Cambio: normalización central de errores de frontend/Apps Script y mensajes contextuales.
+Incluye: orientación para subidas grandes HTTP 400, red, timeout, sesión, permisos, cuotas, Drive, carpetas, portadas, cámara y micrófono.
+No requiere cambios en Code.gs, Bridge.html ni Firebase.
+Producción: sin modificar.

@@ -316,6 +316,44 @@ function apiUpdateFolder(idToken, entrada) {
   });
 }
 
+/**
+ * Guarda el orden compartido de todas las carpetas.
+ * El array folders del JSON conserva el orden y la compatibilidad con datos antiguos.
+ * Se exige recibir exactamente el conjunto actual para evitar perder carpetas
+ * creadas o eliminadas desde otro dispositivo mientras se editaba el orden.
+ */
+function apiReorderFolders(idToken, folderIds) {
+  verificarUsuarioFirebase_(idToken);
+  if (!Array.isArray(folderIds)) {
+    throw new Error("La lista de carpetas enviada no es válida.");
+  }
+
+  const ids = folderIds.map(function (id) { return String(id || "").trim(); });
+  if (ids.some(function (id) { return !id; })) {
+    throw new Error("La lista contiene un identificador de carpeta vacío.");
+  }
+  if (new Set(ids).size !== ids.length) {
+    throw new Error("La lista contiene carpetas repetidas.");
+  }
+
+  return conBloqueo_(function () {
+    const datos = leerDatos_();
+    const actuales = Array.isArray(datos.folders) ? datos.folders : [];
+    if (ids.length !== actuales.length) {
+      throw new Error("Las carpetas cambiaron en otro dispositivo. Recargá la página para actualizar la lista y volvé a ordenar.");
+    }
+
+    const porId = new Map(actuales.map(function (folder) { return [String(folder.id || ""), folder]; }));
+    if (ids.some(function (id) { return !porId.has(id); })) {
+      throw new Error("La lista ya no coincide con las carpetas actuales. Recargá la página para actualizar la lista y volvé a ordenar.");
+    }
+
+    datos.folders = ids.map(function (id) { return porId.get(id); });
+    escribirDatos_(datos);
+    return { ok: true, folderIds: ids };
+  });
+}
+
 function apiRenameFolder(idToken, id, nombre) {
   verificarUsuarioFirebase_(idToken);
   id = String(id || "").trim();

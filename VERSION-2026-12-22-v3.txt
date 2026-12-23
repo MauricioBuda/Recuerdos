@@ -1,0 +1,9 @@
+Nuestros recuerdos — versión de desarrollo
+Fecha: 2026-12-22
+Base: recuerdos-captura-edicion-y-navegacion-fix-scroll.zip (última versión confirmada por el usuario)
+Cambio: orden manual de carpetas.
+Escritorio: reordenamiento por arrastrar y soltar.
+Dispositivos táctiles: tarjetas compactas con flechas arriba/abajo de una posición.
+Persistencia: orden guardado de forma compartida reordenando el array folders de datos_recuerdos.json; sin migración ni pérdida de metadatos.
+Modo de edición: panel modal con fondo borroso, página bloqueada, Guardar y Cancelar.
+Estado: candidata para pruebas del usuario. No desplegar directamente en producción.

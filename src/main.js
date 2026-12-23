@@ -83,6 +83,14 @@ const elements = {
   foldersGrid: $("#folders-grid"),
 
   foldersCount: $("#folders-count"),
+  folderOrderOpenButton: $("#folder-order-open-button"),
+  folderOrderOverlay: $("#folder-order-overlay"),
+  folderOrderList: $("#folder-order-list"),
+  folderOrderMessage: $("#folder-order-message"),
+  folderOrderDescription: $("#folder-order-description"),
+  folderOrderCloseButton: $("#folder-order-close-button"),
+  folderOrderCancelButton: $("#folder-order-cancel-button"),
+  folderOrderSaveButton: $("#folder-order-save-button"),
 
   filtersToggle: $("#filters-toggle"),
   filtersToggleIcon: $("#filters-toggle-icon"),
@@ -285,6 +293,10 @@ const state = {
   folderCoverGalleryObserver: null,
   folderCoverDataUrls: new Map(),
   folderCoverRequests: new Map(),
+  folderOrderOpen: false,
+  folderOrderDraft: [],
+  folderOrderDraggedId: "",
+  folderOrderSnapshot: null,
   multiSelectMode: false,
   selectedMemoryIds: new Set(),
   visibleMemoryIds: [],
@@ -554,11 +566,22 @@ async function callDriveBridge(action, payload = {}) {
 
   }
 
-  const token = await user.getIdToken();
+  let token;
+  try {
+    token = await user.getIdToken();
+  } catch (error) {
+    throw new Error(getFriendlyErrorMessage(error, { action }));
+  }
 
   const requestId = `nr-${Date.now()}-${++driveBridgeRequestNumber}`;
 
 
+
+  const requestContext = {
+    action,
+    fileName: payload?.file?.name || payload?.coverFile?.name || payload?.name || "",
+    fileSize: Number(payload?.file?.size || payload?.coverFile?.size || payload?.file?.bytes || 0),
+  };
 
   return new Promise((resolve, reject) => {
 
@@ -588,22 +611,26 @@ async function callDriveBridge(action, payload = {}) {
 
     }
 
-    driveBridgeChildWindow.postMessage({
+    try {
+      driveBridgeChildWindow.postMessage({
+        channel: BRIDGE_CHANNEL,
+        type: "request",
+        requestId,
+        action,
+        token,
+        payload,
+      }, "*");
+    } catch (error) {
+      clearTimeout(timeout);
+      driveBridgePending.delete(requestId);
+      reject(error);
+    }
 
-      channel: BRIDGE_CHANNEL,
-
-      type: "request",
-
-      requestId,
-
-      action,
-
-      token,
-
-      payload,
-
-    }, "*");
-
+  }).catch((error) => {
+    const friendlyError = new Error(getFriendlyErrorMessage(error, requestContext));
+    friendlyError.cause = error;
+    friendlyError.action = action;
+    throw friendlyError;
   });
 
 }
@@ -1042,7 +1069,8 @@ function fileToBase64(file, onProgress = null) {
 
   if (file.size > MAX_FILE_BYTES) {
 
-    throw new Error(`El archivo «${file.name}» supera el límite de 50 MB por archivo. Reducí su tamaño e intentá nuevamente.`);
+    const currentSize = formatBytesForMessage(file.size);
+    throw new Error(`El archivo «${file.name}»${currentSize ? ` pesa ${currentSize} y` : ""} supera el límite de 50 MB por archivo. Elegí una versión más liviana o comprimila e intentá nuevamente.`);
 
   }
 
@@ -1299,7 +1327,7 @@ async function refreshDataFromDrive() {
 
     elements.memoriesError.hidden = false;
 
-    elements.memoriesErrorText.textContent = `No se pudieron cargar los recuerdos desde Drive. ${error.message || error}`;
+    elements.memoriesErrorText.textContent = `No se pudieron cargar los recuerdos desde Drive. ${getFriendlyErrorMessage(error, { action: "load" })}`;
 
     elements.memoriesCount.textContent = "No se pudo conectar con Google Drive";
 
@@ -1337,11 +1365,183 @@ function createId() {
 
 
 
+function formatBytesForMessage(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return "";
+  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+  return `${Math.max(1, Math.round(value / 1024))} KB`;
+}
+
+function getFriendlyErrorMessage(error, context = {}) {
+  const raw = String(error?.message ?? error ?? "").replace(/^Exception:\s*/i, "").trim();
+  const lower = raw.toLocaleLowerCase("es-AR");
+  const action = String(context.action || error?.action || "");
+  const fileName = String(context.fileName || "").trim();
+  const fileSize = Number(context.fileSize || 0);
+  const fileLabel = fileName ? `«${fileName}»` : "El archivo";
+  const sizeLabel = formatBytesForMessage(fileSize);
+  const statusMatch = raw.match(/(?:http\s*|status(?:\s+code)?\s*[:=]?\s*)(400|401|403|404|408|413|429|500|502|503|504)\b/i);
+  const status = statusMatch ? Number(statusMatch[1]) : 0;
+
+  if (!raw) {
+    return "No pudimos completar la operación. Revisá tu conexión e intentá nuevamente.";
+  }
+
+  if (/is not a function|operación desconocida|unknown action/i.test(raw)) {
+    return "La versión publicada de Google Apps Script no reconoce esta operación. Comprobá que Code.gs y Bridge.html estén actualizados en el mismo proyecto y que hayas publicado una nueva versión de la implementación. La URL del proyecto no debería cambiar.";
+  }
+
+  if (/storagequotaexceeded|insufficient storage|not enough space|sin espacio suficiente|almacenamiento.*lleno|cuota de almacenamiento/i.test(lower)) {
+    return "Google Drive no tiene espacio suficiente para guardar este archivo. Liberá espacio en la cuenta que almacena los recuerdos y después volvé a intentar.";
+  }
+
+  if (/authorization is required|permission denied|acceso denegado|no tiene permiso para acceder|insufficient permissions/i.test(lower) || status === 403) {
+    return "Google rechazó el acceso al recurso. Revisá que Apps Script conserve los permisos necesarios y que la carpeta principal de Drive siga disponible para la cuenta que ejecuta el proyecto.";
+  }
+
+  // Validaciones habituales del servidor, expresadas con una acción concreta.
+  if (/ya existe una carpeta con ese nombre/i.test(raw)) {
+    return "Ya hay una carpeta con ese nombre. Elegí otro nombre para poder guardarla.";
+  }
+  if (/la carpeta necesita un nombre|nombre de la carpeta no puede quedar vacío/i.test(lower)) {
+    return "Falta el nombre de la carpeta. Escribí un nombre y volvé a guardar.";
+  }
+  if (/nombre de la carpeta supera los 100 caracteres/i.test(lower)) {
+    return "El nombre de la carpeta admite hasta 100 caracteres. Acortalo y volvé a guardar.";
+  }
+  if (/descripción.*supera los 2000 caracteres/i.test(lower)) {
+    return "La descripción es demasiado larga. Acortala a un máximo de 2000 caracteres y volvé a guardar.";
+  }
+  if (/la carpeta seleccionada ya no existe|la carpeta seleccionada no existe|la carpeta ya no existe/i.test(lower)) {
+    return "La carpeta elegida ya no está disponible. Actualizá la lista y seleccioná otra carpeta.";
+  }
+  if (/las carpetas cambiaron en otro dispositivo|la lista ya no coincide con las carpetas actuales/i.test(lower)) {
+    return "La lista de carpetas cambió desde otro dispositivo. Cancelá esta operación, actualizá la página y volvé a ordenar.";
+  }
+  if (/la portada debe ser una fotografía guardada o una fotografía del dispositivo/i.test(lower)) {
+    return "Elegí una sola forma de portada: una fotografía de la galería o una imagen de tu dispositivo, no ambas.";
+  }
+  if (/la fotografía elegida como portada ya no está disponible/i.test(lower)) {
+    return "La fotografía elegida ya no está disponible en la biblioteca. Volvé a seleccionar otra imagen para la portada.";
+  }
+  if (/la portada personalizada no pertenece|la fotografía de portada no pertenece/i.test(lower)) {
+    return "No pudimos validar la portada guardada para esta carpeta. Volvé a elegir la fotografía desde la galería o desde tu dispositivo.";
+  }
+  if (/la fotografía no está asociada a un recuerdo autorizado|el archivo no está asociado a un recuerdo autorizado/i.test(lower)) {
+    return "Este archivo ya no está asociado a un recuerdo disponible. Actualizá la galería y volvé a intentarlo.";
+  }
+  if (/el archivo no pertenece a la carpeta de almacenamiento/i.test(lower)) {
+    return "El archivo no coincide con el almacenamiento de Nuestros recuerdos. Actualizá la galería y volvé a intentarlo; el archivo original no se modifica.";
+  }
+  if (/el archivo solicitado no es una imagen/i.test(lower)) {
+    return "Para una portada tenés que elegir una fotografía. Seleccioná una imagen JPEG, PNG o WebP.";
+  }
+  if (/límite actual de visualización de 50 mb/i.test(lower)) {
+    return "Este archivo supera el tamaño máximo que la aplicación puede mostrar (50 MB). Para visualizarlo, volvé a subir una versión más liviana; el archivo actual no se modifica.";
+  }
+  if (/portada.*(jpeg, png o webp|formato de imagen válido)|imagen de portada.*formato/i.test(lower)) {
+    return "El formato de la portada no es compatible. Elegí una imagen JPEG, PNG o WebP.";
+  }
+  if (/portada.*5 mb|imagen de portada.*5 mb/i.test(lower)) {
+    return "La portada debe pesar menos de 5 MB. Elegí una imagen más liviana o reducí su tamaño.";
+  }
+  if (/portada.*20 mb|foto de portada supera los 20 mb/i.test(lower)) {
+    return "La fotografía seleccionada pesa más de 20 MB. Elegí una imagen más liviana; la aplicación la optimiza antes de guardarla.";
+  }
+  if (/la versión optimizada supera el límite de 10 mb/i.test(lower)) {
+    return "La copia optimizada de esta fotografía quedó demasiado pesada. El original se conserva; podés seguir usando el recuerdo normalmente.";
+  }
+
+  if (/FIREBASE_API_KEY|falta configurar.*firebase/i.test(raw)) {
+    return "La conexión con el servicio de acceso no está configurada correctamente. Es un problema de configuración del backend; revisá las propiedades del proyecto de Apps Script.";
+  }
+
+  if (/no está autorizada|no autorizado/i.test(lower)) {
+    return "Esta cuenta no está habilitada para Nuestros recuerdos. Ingresá con una de las cuentas de Google autorizadas.";
+  }
+
+  if (/correo electrónico no está verificado|email.*not verified|correo.*sin verificar/i.test(lower)) {
+    return "La cuenta de Google todavía no tiene el correo verificado. Verificá el correo y volvé a iniciar sesión.";
+  }
+
+  if (/firebase rechazó el token|token.*(inválido|rechaz|expir)|sesión.*(expir|venc)|unauthorized|auth\/id-token-expired|auth\/user-token-expired/i.test(lower) || status === 401) {
+    return "La sesión ya no se pudo validar. Cerrá sesión, volvé a ingresar con tu cuenta autorizada e intentá nuevamente.";
+  }
+
+  if (/supera el límite de 50 mb|supera.*50 mb|archivo.*demasiado grande|file too large|payload too large|request entity too large/i.test(lower) || status === 413) {
+    return `${fileLabel} ${sizeLabel ? `(${sizeLabel}) ` : ""}es demasiado grande para subirlo. Elegí un archivo más liviano o comprimilo e intentá nuevamente. El límite indicado por la aplicación es de 50 MB por archivo.`;
+  }
+
+  // En subidas grandes, HTTP 400 puede indicar que Apps Script rechazó la
+  // solicitud completa durante el transporte. Se presenta como posibilidad,
+  // no como diagnóstico seguro, porque HTTP 400 también puede tener otras causas.
+  if (action === "save-memory" && status === 400 && fileSize >= 25 * 1024 * 1024) {
+    return `Google rechazó la transferencia de ${fileLabel}${sizeLabel ? ` (${sizeLabel})` : ""}. Por su tamaño, es posible que la solicitud haya superado el límite de transferencia de Apps Script, aunque el archivo original sea menor de 50 MB. Probá con un archivo más liviano o comprimilo; como referencia de prueba, intentá con uno de 20 a 25 MB o menos. Después podés usar «Reintentar este archivo».`;
+  }
+
+  if (["save-folder", "update-folder"].includes(action) && status === 400 && fileSize >= 4 * 1024 * 1024) {
+    return `Google rechazó la transferencia de la portada ${fileLabel}${sizeLabel ? ` (${sizeLabel})` : ""}. Puede que la imagen sea demasiado pesada para esta solicitud. Elegí una portada más liviana o reducí su tamaño y volvé a guardar la carpeta.`;
+  }
+
+  if (/quota|too many times|service invoked too many|rate limit|límite de uso|cuota|auth\/too-many-requests/i.test(lower) || status === 429) {
+    return "Google limitó temporalmente esta operación. Esperá unos minutos y volvé a intentarlo. No vuelvas a cargar los archivos que ya figuran como guardados.";
+  }
+
+  if (/timed out|timeout|tardó demasiado|tiempo de espera/i.test(lower) || status === 408 || status === 504) {
+    if (action === "save-memory") {
+      return `No recibimos confirmación a tiempo para ${fileLabel}. Es posible que Drive siga procesándolo. Revisá si el recuerdo ya aparece en la galería; si no aparece, usá «Reintentar este archivo». El reintento está protegido para evitar duplicados si el primer envío llegó a guardarse.`;
+    }
+    return "La operación tardó más de lo esperado y no recibimos confirmación. Comprobá tu conexión y volvé a intentarlo.";
+  }
+
+  if (status === 400 && action === "save-memory") {
+    return `Google no aceptó la solicitud para guardar ${fileLabel}. Revisá que el archivo se pueda abrir y que sea un formato compatible. Si el problema continúa, probá con una copia más liviana o con otro archivo. Podés reintentar sin volver a seleccionar los archivos que ya quedaron guardados.`;
+  }
+
+  if (/networkerror|failed to fetch|network request failed|network[-_]request[-_]failed|conexión.*(interrump|perdid|fall)|internet/i.test(lower) || [500, 502, 503].includes(status)) {
+    if (action === "save-memory") {
+      return `Se interrumpió la comunicación con Google Drive mientras se enviaba ${fileLabel}. Comprobá tu conexión y reintentá ese archivo. Si es un video pesado, probá con una versión más liviana. El sistema evita duplicar el mismo intento si Drive ya lo había guardado.`;
+    }
+    return "Se interrumpió la comunicación con Google Drive. Revisá tu conexión a internet y volvé a intentar la operación.";
+  }
+
+  if (/no existe|ya no existe|not found|no longer exists|no está disponible/i.test(lower)) {
+    return "Ese elemento ya no está disponible o fue modificado desde otro dispositivo. Actualizá la lista de recuerdos y volvé a intentarlo.";
+  }
+
+  if (/no se recibió contenido|archivo llegó vacío|archivo vacío/i.test(lower)) {
+    return "El archivo llegó vacío y no se guardó. Volvé a seleccionarlo desde tu dispositivo e intentá nuevamente.";
+  }
+
+  if (/formato.*(válido|compatible)|mime type|unsupported.*type/i.test(lower)) {
+    return `${fileLabel} tiene un formato que no se puede procesar. Elegí una imagen, video o audio compatible y volvé a intentarlo.`;
+  }
+
+  if (/no se pudo leer el archivo/i.test(lower)) {
+    return `${fileLabel} no se pudo leer desde el dispositivo. Comprobá que el archivo siga disponible y volvé a seleccionarlo.`;
+  }
+
+  const looksLikeTechnicalError = /\b(?:TypeError|ReferenceError|SyntaxError|NetworkError|Exception|ScriptError)\b|google\.script|DriveApp|Service error|is not a function|cannot read properties|undefined is not|unexpected token|http\s*\d{3}/i.test(raw);
+  if (!looksLikeTechnicalError) return raw;
+
+  if (action.startsWith("get-") || action === "load") {
+    return "No pudimos recuperar este contenido desde Google Drive. Comprobá tu conexión y volvé a intentarlo. Si el problema continúa, cerrá sesión y volvé a ingresar.";
+  }
+  if (action.includes("folder")) {
+    return "No pudimos guardar los cambios de la carpeta. Comprobá tu conexión y que la carpeta siga disponible; después volvé a intentarlo.";
+  }
+  if (action.includes("memory") || action === "save-optimized-media") {
+    return `No pudimos completar el guardado de ${fileLabel}. Comprobá tu conexión y volvé a intentarlo. Si es un archivo pesado, probá con una versión más liviana.`;
+  }
+
+  return "No pudimos completar esta operación. Comprobá tu conexión e intentá nuevamente. Si vuelve a ocurrir, guardá este mensaje y compartilo para poder identificar la causa.";
+}
+
 function setMessage(element, message, kind = "") {
 
   if (!element) return;
 
-  element.textContent = message;
+  element.textContent = kind === "error" ? getFriendlyErrorMessage(message) : message;
 
   element.dataset.kind = kind;
 
@@ -1357,15 +1557,16 @@ function showFavoriteToast(message, isError = false) {
     state.favoriteToastTimer = null;
   }
 
-  elements.favoritesToast.textContent = message;
+  elements.favoritesToast.textContent = isError ? getFriendlyErrorMessage(message) : message;
   elements.favoritesToast.classList.toggle("is-error", isError);
   elements.favoritesToast.hidden = false;
 
+  const visibleDuration = isError ? 7000 : 3000;
   state.favoriteToastTimer = window.setTimeout(() => {
     elements.favoritesToast.hidden = true;
     elements.favoritesToast.classList.remove("is-error");
     state.favoriteToastTimer = null;
-  }, 3000);
+  }, visibleDuration);
 }
 
 function buildSharedAppUrl(parameter, value) {
@@ -2393,6 +2594,9 @@ elements.signInButton?.addEventListener("click", async () => {
       else if (error?.code === "auth/unauthorized-domain") message = "Este dominio no está autorizado en Firebase Authentication. Revisá los dominios autorizados del proyecto.";
 
       else if (error?.code === "auth/popup-blocked") message = "El navegador bloqueó la ventana emergente. Permití las ventanas emergentes para este sitio y volvé a intentarlo.";
+      else if (error?.code === "auth/network-request-failed") message = "No pudimos comunicarnos con Google para iniciar sesión. Revisá tu conexión a internet y volvé a intentarlo.";
+      else if (error?.code === "auth/too-many-requests") message = "Google recibió demasiados intentos de acceso. Esperá unos minutos antes de volver a iniciar sesión.";
+      else if (error?.code === "auth/cancelled-popup-request") message = "Ya hay una ventana de inicio de sesión abierta. Completala o cerrala antes de volver a intentar.";
 
       setMessage(elements.loginMessage, message, "error");
 
@@ -2559,15 +2763,14 @@ async function startCamera() {
     console.error("No se pudo activar la cámara:", error);
     stopCamera();
 
-    setMessage(
-
-      elements.formMessage,
-
-      "No se pudo activar la cámara. Revisá los permisos del navegador y que no esté siendo usada por otra aplicación.",
-
-      "error",
-
-    );
+    const cameraMessage = error?.name === "NotAllowedError"
+      ? "El navegador bloqueó el acceso a la cámara. Permití el permiso de cámara para este sitio y volvé a intentarlo."
+      : error?.name === "NotFoundError"
+        ? "No encontramos una cámara disponible en este dispositivo. Conectá una cámara o probá desde otro dispositivo."
+        : error?.name === "NotReadableError"
+          ? "La cámara está siendo utilizada por otra aplicación o no pudo iniciarse. Cerrá otras aplicaciones que la usen y volvé a intentar."
+          : "No pudimos iniciar la cámara. Comprobá que el navegador tenga permiso y que la cámara esté disponible.";
+    setMessage(elements.formMessage, cameraMessage, "error");
 
   }
 
@@ -2601,7 +2804,7 @@ function takePhoto() {
 
   if (!context) {
 
-    setMessage(elements.formMessage, "No se pudo preparar la captura de la foto.", "error");
+    setMessage(elements.formMessage, "El navegador no pudo preparar la fotografía tomada. Volvé a activar la cámara e intentá capturarla otra vez.", "error");
 
     return;
 
@@ -2617,7 +2820,7 @@ function takePhoto() {
 
       if (!blob) {
 
-        setMessage(elements.formMessage, "No se pudo generar el archivo de imagen.", "error");
+        setMessage(elements.formMessage, "La cámara tomó la imagen, pero el navegador no pudo convertirla en un archivo. Volvé a intentarlo; si se repite, reiniciá la cámara.", "error");
 
         return;
 
@@ -2751,7 +2954,14 @@ function startVideoRecording() {
 
     console.error("No se pudo iniciar la grabación de video:", error);
 
-    setMessage(elements.formMessage, "No se pudo iniciar la grabación de video.", "error");
+    const videoRecordingMessage = error?.name === "NotAllowedError"
+      ? "El navegador no permitió iniciar la grabación. Revisá los permisos de cámara y micrófono."
+      : error?.name === "NotSupportedError"
+        ? "Este navegador o dispositivo no admite el formato de grabación solicitado. Probá con otro navegador actualizado."
+        : error?.name === "InvalidStateError"
+          ? "La cámara todavía no está lista para grabar. Esperá a que se active y volvé a intentar."
+          : "No pudimos iniciar la grabación de video. Comprobá que la cámara esté activa y que el navegador permita grabar.";
+    setMessage(elements.formMessage, videoRecordingMessage, "error");
 
   }
 
@@ -2956,15 +3166,14 @@ async function startAudioRecording() {
     state.audioStream = null;
     closeAudioWidgetOverlay();
 
-    setMessage(
-
-      elements.formMessage,
-
-      "No se pudo acceder al micrófono. Revisá los permisos del navegador.",
-
-      "error",
-
-    );
+    const microphoneMessage = error?.name === "NotAllowedError"
+      ? "El navegador bloqueó el acceso al micrófono. Permití el permiso de micrófono para este sitio y volvé a intentarlo."
+      : error?.name === "NotFoundError"
+        ? "No encontramos un micrófono disponible en este dispositivo."
+        : error?.name === "NotReadableError"
+          ? "El micrófono está siendo utilizado por otra aplicación o no pudo iniciarse. Cerrá otras aplicaciones que lo usen y volvé a intentar."
+          : "No pudimos iniciar el micrófono. Comprobá los permisos del navegador y que el dispositivo esté disponible.";
+    setMessage(elements.formMessage, microphoneMessage, "error");
 
   }
 
@@ -3243,7 +3452,7 @@ async function showExistingMemoryCoverPreview(memory, { resetPosition = true } =
   } catch (error) {
     console.warn("No se pudo preparar la vista previa de portada:", error);
     if (elements.folderCoverMemory?.value === selectedId && elements.folderCoverFileName) {
-      elements.folderCoverFileName.textContent = "No se pudo cargar la vista previa";
+      elements.folderCoverFileName.textContent = "No pudimos mostrar la vista previa. Comprobá tu conexión y volvé a elegir la fotografía.";
     }
   }
 }
@@ -3269,7 +3478,7 @@ async function showStoredFolderCoverPreview() {
   } catch (error) {
     console.warn("No se pudo cargar la portada actual para recortarla:", error);
     if (elements.folderCoverMemory?.value === "__stored__" && elements.folderCoverFileName) {
-      elements.folderCoverFileName.textContent = "No se pudo cargar la portada actual";
+      elements.folderCoverFileName.textContent = `No pudimos recuperar la portada actual. ${getFriendlyErrorMessage(error, { action: "get-folder-cover" })}`;
     }
   }
 }
@@ -3701,6 +3910,17 @@ elements.folderCoverCropper?.addEventListener("lostpointercapture", () => {
 });
 
 elements.folderForm?.addEventListener("submit", createFolder);
+elements.folderOrderOpenButton?.addEventListener("click", openFolderOrderMode);
+elements.folderOrderCloseButton?.addEventListener("click", closeFolderOrderMode);
+elements.folderOrderCancelButton?.addEventListener("click", closeFolderOrderMode);
+elements.folderOrderSaveButton?.addEventListener("click", saveFolderOrder);
+
+elements.folderOrderOverlay?.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeFolderOrderMode();
+  }
+});
 
 function setFolderFormOpen(open, focusInput = false) {
   state.folderFormOpen = Boolean(open);
@@ -4091,12 +4311,245 @@ function renderFolders() {
   });
 
   if (elements.folderForm) elements.folderForm.hidden = !state.folderFormOpen;
+  if (elements.folderOrderOpenButton) {
+    elements.folderOrderOpenButton.hidden = state.folders.length < 2;
+    elements.folderOrderOpenButton.disabled = !state.backendReady || state.folderFormOpen || state.isSavingFolder;
+  }
 
   const totalVisible = visibleFolders.length + (showUnorganized ? 1 : 0);
   if (elements.foldersCount) {
     elements.foldersCount.textContent = `${totalVisible} ${totalVisible === 1 ? "carpeta" : "carpetas"}`;
   }
   return totalVisible;
+}
+
+// ---------- Orden manual y compartido de carpetas ----------
+
+function isTouchFolderOrderMode() {
+  return window.matchMedia?.("(hover: none) and (pointer: coarse)").matches === true;
+}
+
+function getFolderOrderById(folderId) {
+  return state.folderOrderDraft.indexOf(folderId);
+}
+
+function updateFolderOrderSaveButton() {
+  if (!elements.folderOrderSaveButton) return;
+  const originalIds = state.folders.map((folder) => folder.id);
+  const changed = state.folderOrderDraft.length === originalIds.length &&
+    state.folderOrderDraft.some((id, index) => id !== originalIds[index]);
+  elements.folderOrderSaveButton.disabled = !changed || !state.backendReady;
+}
+
+function renderFolderOrderList(focus = null) {
+  if (!elements.folderOrderList) return;
+  elements.folderOrderList.replaceChildren();
+  const touchMode = isTouchFolderOrderMode();
+
+  state.folderOrderDraft.forEach((folderId, index) => {
+    const folder = state.folders.find((item) => item.id === folderId);
+    if (!folder) return;
+
+    const item = makeElement("div", "folder-order-item");
+    item.dataset.folderOrderId = folder.id;
+    item.setAttribute("role", "listitem");
+    item.draggable = !touchMode;
+    if (/^#[0-9a-f]{6}$/i.test(String(folder.color || ""))) {
+      item.style.backgroundColor = folder.color;
+      item.style.color = getFolderCardForeground(folder.color);
+      item.classList.add("has-folder-order-color");
+    }
+
+    const grip = makeElement("span", "folder-order-grip", "⠿");
+    grip.setAttribute("aria-hidden", "true");
+    const title = makeElement("span", "folder-order-name", folder.title || "Carpeta sin nombre");
+    const position = makeElement("span", "folder-order-position", `${index + 1}`);
+
+    const controls = makeElement("div", "folder-order-mobile-controls");
+    const upButton = makeElement("button", "folder-order-move-button folder-order-move-up", "↑");
+    upButton.type = "button";
+    upButton.disabled = index === 0;
+    upButton.setAttribute("aria-label", `Mover ${folder.title} una posición hacia arriba`);
+    upButton.title = "Subir una posición";
+    upButton.dataset.folderOrderAction = "up";
+    upButton.addEventListener("click", () => moveFolderInDraft(folder.id, -1));
+
+    const downButton = makeElement("button", "folder-order-move-button folder-order-move-down", "↓");
+    downButton.type = "button";
+    downButton.disabled = index === state.folderOrderDraft.length - 1;
+    downButton.setAttribute("aria-label", `Mover ${folder.title} una posición hacia abajo`);
+    downButton.title = "Bajar una posición";
+    downButton.dataset.folderOrderAction = "down";
+    downButton.addEventListener("click", () => moveFolderInDraft(folder.id, 1));
+
+    controls.append(upButton, downButton);
+    item.append(grip, title, position, controls);
+    elements.folderOrderList.append(item);
+
+    if (!touchMode) {
+      item.addEventListener("dragstart", (event) => {
+        state.folderOrderDraggedId = folder.id;
+        item.classList.add("is-dragging");
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", folder.id);
+        }
+      });
+      item.addEventListener("dragover", (event) => {
+        if (!state.folderOrderDraggedId || state.folderOrderDraggedId === folder.id) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+        item.classList.add("is-drop-target");
+      });
+      item.addEventListener("dragleave", () => item.classList.remove("is-drop-target"));
+      item.addEventListener("drop", (event) => {
+        event.preventDefault();
+        item.classList.remove("is-drop-target");
+        const sourceId = state.folderOrderDraggedId || event.dataTransfer?.getData("text/plain");
+        if (sourceId && sourceId !== folder.id) moveFolderDraftToTarget(sourceId, folder.id);
+      });
+      item.addEventListener("dragend", () => {
+        state.folderOrderDraggedId = "";
+        elements.folderOrderList?.querySelectorAll(".is-dragging, .is-drop-target").forEach((node) => {
+          node.classList.remove("is-dragging", "is-drop-target");
+        });
+      });
+    }
+  });
+
+  updateFolderOrderSaveButton();
+  if (focus?.folderId) {
+    const row = [...elements.folderOrderList.querySelectorAll("[data-folder-order-id]")]
+      .find((item) => item.dataset.folderOrderId === focus.folderId);
+    const preferredAction = focus.direction < 0 ? "up" : "down";
+    const alternativeAction = preferredAction === "up" ? "down" : "up";
+    const target = row?.querySelector(`[data-folder-order-action="${preferredAction}"]:not(:disabled)`) ||
+      row?.querySelector(`[data-folder-order-action="${alternativeAction}"]:not(:disabled)`);
+    target?.focus({ preventScroll: true });
+  }
+}
+
+function moveFolderInDraft(folderId, direction) {
+  const fromIndex = getFolderOrderById(folderId);
+  const toIndex = fromIndex + direction;
+  if (fromIndex < 0 || toIndex < 0 || toIndex >= state.folderOrderDraft.length) return;
+  const next = [...state.folderOrderDraft];
+  [next[fromIndex], next[toIndex]] = [next[toIndex], next[fromIndex]];
+  state.folderOrderDraft = next;
+  renderFolderOrderList({ folderId, direction });
+}
+
+function moveFolderDraftToTarget(sourceId, targetId) {
+  const fromIndex = getFolderOrderById(sourceId);
+  const toIndex = getFolderOrderById(targetId);
+  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return;
+  const next = [...state.folderOrderDraft];
+  const [moved] = next.splice(fromIndex, 1);
+  // Soltar sobre una tarjeta la coloca justo antes de esa tarjeta.
+  const insertionIndex = fromIndex < toIndex ? toIndex - 1 : toIndex;
+  next.splice(insertionIndex, 0, moved);
+  state.folderOrderDraft = next;
+  state.folderOrderDraggedId = "";
+  renderFolderOrderList();
+}
+
+function openFolderOrderMode() {
+  if (!state.backendReady || state.folders.length < 2 || state.folderFormOpen || state.isSavingFolder) return;
+  if (!elements.folderOrderOverlay || state.folderOrderOpen) return;
+
+  state.folderOrderDraft = state.folders.map((folder) => folder.id);
+  state.folderOrderDraggedId = "";
+  state.folderOrderSnapshot = {
+    scrollY: window.scrollY,
+    appInert: elements.appRoot?.inert ?? false,
+    appAriaBusy: elements.appRoot?.getAttribute("aria-busy"),
+    focusElement: document.activeElement,
+  };
+  state.folderOrderOpen = true;
+
+  if (elements.appRoot) {
+    elements.appRoot.inert = true;
+    elements.appRoot.setAttribute("aria-busy", "true");
+  }
+  document.documentElement.classList.add("is-folder-order-open");
+  document.body.classList.add("is-folder-order-open");
+  elements.folderOrderOverlay.hidden = false;
+  if (elements.folderOrderMessage) {
+    elements.folderOrderMessage.textContent = "";
+    elements.folderOrderMessage.classList.remove("is-error");
+  }
+  if (elements.folderOrderDescription) {
+    elements.folderOrderDescription.textContent = isTouchFolderOrderMode()
+      ? "Usá las flechas para mover cada carpeta una posición. Guardá o cancelá cuando termines."
+      : "Arrastrá las carpetas hasta la posición que prefieras. El nuevo orden se verá en los dos dispositivos.";
+  }
+  renderFolderOrderList();
+
+  window.requestAnimationFrame(() => {
+    const firstControl = elements.folderOrderList?.querySelector(
+      isTouchFolderOrderMode() ? ".folder-order-move-down:not(:disabled)" : ".folder-order-item",
+    );
+    if (firstControl instanceof HTMLElement) {
+      if (!isTouchFolderOrderMode()) firstControl.tabIndex = 0;
+      firstControl.focus({ preventScroll: true });
+    }
+  });
+}
+
+function closeFolderOrderMode() {
+  if (!state.folderOrderOpen || globalLoadingCount > 0) return;
+  const snapshot = state.folderOrderSnapshot;
+  state.folderOrderOpen = false;
+  state.folderOrderDraft = [];
+  state.folderOrderDraggedId = "";
+  state.folderOrderSnapshot = null;
+  if (elements.folderOrderOverlay) elements.folderOrderOverlay.hidden = true;
+  document.documentElement.classList.remove("is-folder-order-open");
+  document.body.classList.remove("is-folder-order-open");
+  if (elements.appRoot) {
+    elements.appRoot.inert = snapshot?.appInert ?? false;
+    if (snapshot?.appAriaBusy == null) elements.appRoot.removeAttribute("aria-busy");
+    else elements.appRoot.setAttribute("aria-busy", snapshot.appAriaBusy);
+  }
+  window.scrollTo(0, snapshot?.scrollY || 0);
+  window.requestAnimationFrame(() => {
+    if (snapshot?.focusElement instanceof HTMLElement && snapshot.focusElement.isConnected) {
+      snapshot.focusElement.focus({ preventScroll: true });
+    } else {
+      elements.folderOrderOpenButton?.focus({ preventScroll: true });
+    }
+  });
+}
+
+async function saveFolderOrder() {
+  if (!state.folderOrderOpen || !state.backendReady || !elements.folderOrderSaveButton) return;
+  const folderIds = [...state.folderOrderDraft];
+  const stopLoading = beginGlobalLoading("Guardando el orden de nuestras carpetas…");
+  let saved = false;
+  try {
+    const result = await callDriveBridge("reorder-folders", { folderIds });
+    if (!result?.ok) throw new Error("Google Drive no confirmó el nuevo orden.");
+
+    const foldersById = new Map(state.folders.map((folder) => [folder.id, folder]));
+    if (folderIds.length !== foldersById.size || folderIds.some((id) => !foldersById.has(id))) {
+      throw new Error("La lista de carpetas cambió. Cancelá y volvé a abrir el ordenamiento.");
+    }
+    state.folders = folderIds.map((id) => foldersById.get(id));
+    refreshFolderOptions();
+    renderFolders();
+    renderMemories();
+    saved = true;
+  } catch (error) {
+    console.error("No se pudo guardar el orden de las carpetas:", error);
+    if (elements.folderOrderMessage) {
+      elements.folderOrderMessage.textContent = `No se pudo guardar el orden. ${getFriendlyErrorMessage(error, { action: "reorder-folders" })}`;
+      elements.folderOrderMessage.classList.add("is-error");
+    }
+  } finally {
+    stopLoading();
+  }
+
+  if (saved) closeFolderOrderMode();
 }
 
 // ---------- Guardar y editar (persistencia en Google Drive) ----------
@@ -4300,7 +4753,7 @@ async function uploadQueuedSelectedFile(entry, context, progressStart, progressE
           await uploadOptimizedImage(saved.id, optimized, saved.driveFileId);
         }
       } catch (error) {
-        entry.uploadWarning = `El original está guardado, pero no se pudo guardar la versión optimizada: ${error.message || error}`;
+        entry.uploadWarning = `El original está guardado y está a salvo. La versión rápida para visualizarlo no pudo generarse: ${getFriendlyErrorMessage(error, { action: "save-optimized-media", fileName: entry.fileName || file.name, fileSize: file.size })}`;
         console.warn(`La fotografía «${entry.fileName}» quedó guardada sin versión optimizada:`, error);
       }
       // Un fallo de optimización nunca debe marcar el original como no guardado:
@@ -4313,7 +4766,11 @@ async function uploadQueuedSelectedFile(entry, context, progressStart, progressE
     return true;
   } catch (error) {
     entry.uploadStatus = "error";
-    entry.uploadError = String(error?.message || error || "Error desconocido al guardar el archivo.");
+    entry.uploadError = getFriendlyErrorMessage(error, {
+      action: "save-memory",
+      fileName: entry.fileName || file.name,
+      fileSize: file.size,
+    });
     updateSelectedFiles();
     console.error(`No se pudo guardar «${entry.fileName || file.name}»:`, error);
     return false;
@@ -4473,7 +4930,7 @@ async function saveMemory(event) {
             await uploadOptimizedImage(existing.id, optimized, saved.driveFileId);
           } catch (error) {
             optimizationFailed = true;
-            if (replacementEntry) replacementEntry.uploadWarning = `El original está guardado, pero no se pudo guardar la versión optimizada: ${error.message || error}`;
+            if (replacementEntry) replacementEntry.uploadWarning = `El original está guardado y está a salvo. La versión rápida para visualizarlo no pudo generarse: ${getFriendlyErrorMessage(error, { action: "save-optimized-media", fileName: replacementEntry.fileName || file.name, fileSize: file.size })}`;
             updateSelectedFiles();
             console.warn("La fotografía original se guardó, pero falló la copia optimizada:", error);
           }
@@ -4567,7 +5024,12 @@ async function saveMemory(event) {
   } catch (error) {
     if (state.isEditing && state.selectedFiles[0]) {
       state.selectedFiles[0].uploadStatus = "error";
-      state.selectedFiles[0].uploadError = String(error?.message || error || "No se pudo reemplazar el archivo.");
+      const failedEntry = state.selectedFiles[0];
+      state.selectedFiles[0].uploadError = getFriendlyErrorMessage(error, {
+        action: "save-memory",
+        fileName: failedEntry.fileName || failedEntry.file?.name || "",
+        fileSize: failedEntry.file?.size || 0,
+      });
       updateSelectedFiles();
     }
     console.error("Error al guardar el recuerdo en Google Drive:", error);
@@ -5191,7 +5653,7 @@ async function loadOriginalPhotoForCurrentViewer() {
       if (requestNumber === photoViewerRequestNumber && elements.photoViewerDialog?.open) {
         setPhotoViewerQualityLoading(false);
         if (elements.photoViewerStatus) {
-          elements.photoViewerStatus.textContent = "No se pudo cargar la resolución original. Se mantiene la vista previa disponible.";
+          elements.photoViewerStatus.textContent = `La vista previa sigue disponible, pero no pudimos cargar la fotografía en resolución completa. ${getFriendlyErrorMessage(error, { action: "get-media", fileName: memory.fileName })}`;
           elements.photoViewerStatus.hidden = false;
         }
       }
@@ -5356,8 +5818,8 @@ async function openPhotoViewer(memory, { preserveNavigation = false } = {}) {
     stopPhotoViewerLoadingMessages();
     if (elements.photoViewerStatus) {
       elements.photoViewerStatus.textContent = image.hidden
-        ? "No se pudo cargar la fotografía. Cerrá la imagen y volvé a intentarlo."
-        : "No se pudo cargar una versión de mayor calidad. La vista previa sigue disponible.";
+        ? `No pudimos mostrar esta fotografía. ${getFriendlyErrorMessage(error, { action: "get-optimized-media", fileName: memory.fileName })}`
+        : `La vista previa sigue disponible, pero no pudimos cargar una versión de mayor calidad. ${getFriendlyErrorMessage(error, { action: "get-optimized-media", fileName: memory.fileName })}`;
       elements.photoViewerStatus.hidden = false;
     }
   }
@@ -5550,7 +6012,7 @@ elements.videoViewerDialog?.addEventListener("click", (event) => {
 });
 elements.videoViewerPlayer?.addEventListener("error", () => {
   if (!elements.videoViewerStatus) return;
-  elements.videoViewerStatus.textContent = "No se pudo reproducir este video. El formato podría no ser compatible con el navegador.";
+  elements.videoViewerStatus.textContent = "El navegador no pudo reproducir este video. El formato o el códec puede no ser compatible con este dispositivo. Probá con otro reproductor o con una copia MP4 compatible; el archivo original no se modifica.";
   elements.videoViewerStatus.hidden = false;
 });
 
@@ -5794,7 +6256,7 @@ async function loadDriveMediaForContainer(container) {
 
   } catch (error) {
     console.error(`No se pudo cargar el archivo ${memory.fileName} desde Drive:`, error);
-    container.replaceChildren(createMemoryLoadingPreview("No se pudo cargar. Recargá e intentá otra vez."));
+    container.replaceChildren(createMemoryLoadingPreview(getFriendlyErrorMessage(error, { action: "get-media", fileName: memory.fileName })));
     container.dataset.loading = "false";
   }
 }
@@ -5861,7 +6323,7 @@ async function toggleMemoryFavorite(memoryId, button) {
     showFavoriteToast(nextFavorite ? "agregado a favoritos!" : "Quitado de favoritos!");
   } catch (error) {
     console.error("No se pudo actualizar el favorito:", error);
-    showFavoriteToast("No se pudo actualizar el favorito.", true);
+    showFavoriteToast(getFriendlyErrorMessage(error, { action: "set-favorite" }), true);
   } finally {
     if (button?.isConnected) {
       button.disabled = false;
@@ -6233,7 +6695,7 @@ async function moveSelectedMemories() {
         memory.updatedAt = result.updatedAt || memory.updatedAt;
         state.selectedMemoryIds.delete(memory.id);
       } catch (error) {
-        failed.push(`${memory.fileName || memory.id}: ${error.message || error}`);
+        failed.push(`${memory.fileName || memory.id}: ${getFriendlyErrorMessage(error)}`);
       }
     }
   } finally {
@@ -6243,7 +6705,7 @@ async function moveSelectedMemories() {
     stopLoading();
   }
   showFavoriteToast(failed.length
-    ? `Se movieron algunos recuerdos. ${failed.length} no pudieron moverse; siguen seleccionados.`
+    ? `Se movieron algunos recuerdos. ${failed.length} no pudieron moverse; siguen seleccionados. Motivo: ${failed[0]}`
     : `Se movieron ${selected.length} recuerdos correctamente.`, failed.length > 0);
   if (failed.length) console.warn("Fallaron algunos movimientos masivos:", failed);
 }
@@ -6265,7 +6727,7 @@ async function setSelectedMemoriesFavorite(isFavorite) {
         memory.isFavorite = result.isFavorite === true;
         updatedCount += 1;
       } catch (error) {
-        failed.push(`${memory.fileName || memory.id}: ${error.message || error}`);
+        failed.push(`${memory.fileName || memory.id}: ${getFriendlyErrorMessage(error)}`);
       }
     }
   } finally {
@@ -6274,7 +6736,7 @@ async function setSelectedMemoriesFavorite(isFavorite) {
     stopLoading();
   }
   showFavoriteToast(failed.length
-    ? `Se actualizaron ${updatedCount}. ${failed.length} no pudieron modificarse.`
+    ? `Se actualizaron ${updatedCount}. ${failed.length} no pudieron modificarse. Motivo: ${failed[0]}`
     : `${updatedCount} recuerdo(s) ${isFavorite ? "agregados a" : "quitados de"} favoritos.`, failed.length > 0);
   if (failed.length) console.warn("Fallaron cambios masivos de favoritos:", failed);
 }
@@ -6298,7 +6760,7 @@ async function deleteSelectedMemories() {
         state.folders = state.folders.map((folder) => folder.coverMemoryId === memory.id ? { ...folder, coverMemoryId: "" } : folder);
         state.selectedMemoryIds.delete(memory.id);
       } catch (error) {
-        failed.push(`${memory.fileName || memory.id}: ${error.message || error}`);
+        failed.push(`${memory.fileName || memory.id}: ${getFriendlyErrorMessage(error)}`);
       }
     }
   } finally {
@@ -6308,7 +6770,7 @@ async function deleteSelectedMemories() {
     stopLoading();
   }
   showFavoriteToast(failed.length
-    ? `Se eliminaron algunos recuerdos. ${failed.length} no pudieron eliminarse; siguen seleccionados.`
+    ? `Se eliminaron algunos recuerdos. ${failed.length} no pudieron eliminarse; siguen seleccionados. Motivo: ${failed[0]}`
     : `Se eliminaron ${selected.length} recuerdos.`, failed.length > 0);
   if (failed.length) console.warn("Fallaron algunas eliminaciones masivas:", failed);
 }
