@@ -1,7 +1,0 @@
-Proyecto: Nuestros recuerdos
-Base de desarrollo: recuerdos-selector-fotos-recorte-manual.zip
-Actualización: tarjetas de carpetas con portada a todo el ancho; nombre y cantidad de archivos a la izquierda, acciones Compartir/Personalizar/Eliminar alineadas a la derecha en una única fila; títulos largos truncados; mayor altura disponible para la portada; ajustes responsive para 600 px y 360 px.
-Archivos modificados: src/main.js y src/style.css. No se modificaron Code.gs, Bridge.html, Firebase ni la estructura de datos.
-Conservado: personalización de carpetas, elección y recorte de portadas, selección múltiple, cola de subida, visor, navegación horizontal, iconos SVG personalizados y carga global.
-Producción: sin modificar.
-Validación: sintaxis JavaScript y análisis CSS correctos; revisión estática de HTML y reglas responsive. La compilación de Vite y la prueba visual en navegador real quedan pendientes en el entorno local.

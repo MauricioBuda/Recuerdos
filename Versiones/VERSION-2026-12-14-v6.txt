@@ -1,8 +1,0 @@
-Proyecto: Nuestros recuerdos
-Base de desarrollo: recuerdos-selector-fotos-recorte-manual.zip
-Actualización: tarjetas de carpetas con portada ampliada a lo ancho; nombre y cantidad de archivos a la izquierda, acciones Compartir/Personalizar/Eliminar a la derecha en una única fila; títulos largos con puntos suspensivos; ajustes responsive para pantallas pequeñas.
-Archivos modificados: src/main.js y src/style.css. Se agregan documentación e informe de validación.
-Conservado: selección múltiple, personalización de carpetas, selección y recorte manual de portada, cola de subida, carga global, visor, navegación, iconos SVG y responsive anterior.
-Backend: sin cambios en Code.gs, Bridge.html, Firebase ni la estructura de Google Drive. No requiere actualizar Apps Script.
-Producción: sin modificar.
-Validación: sintaxis JavaScript (3 ciclos), análisis CSS (3 ciclos), HTML sin IDs duplicados. La captura automática de navegador no pudo iniciarse y queda pendiente la inspección visual local.

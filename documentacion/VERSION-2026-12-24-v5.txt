@@ -1,0 +1,4 @@
+Versión candidata: cuatro mejoras de experiencia.
+Base: recuerdos-carga-200mb-y-recorte-fix-spinner.zip.
+Incluye: Sorprendeme, mensajes de voz vinculados a fotografías, portadas tipo collage y borradores locales automáticos.
+Producción: sin cambios. Pendiente de validación del usuario en Drive y dispositivos reales.

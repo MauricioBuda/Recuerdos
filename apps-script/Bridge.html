@@ -109,6 +109,15 @@
               case "save-optimized-media":
                 runner.apiSaveOptimizedMedia(token, payload.id, payload);
                 break;
+              case "add-voice-note":
+                runner.apiAddVoiceNote(token, payload);
+                break;
+              case "get-voice-note":
+                runner.apiGetVoiceNote(token, payload);
+                break;
+              case "delete-voice-note":
+                runner.apiDeleteVoiceNote(token, payload);
+                break;
               case "set-favorite":
                 runner.apiSetMemoryFavorite(token, payload.id, payload.isFavorite);
                 break;

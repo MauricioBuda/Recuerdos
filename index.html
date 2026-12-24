@@ -288,6 +288,7 @@
               </fieldset>
 
               <p id="memory-form-message" class="form-message" role="status" aria-live="polite"></p>
+              <p id="memory-draft-status" class="memory-draft-status" role="status" aria-live="polite" hidden></p>
 
               <div class="form-actions">
                 <button id="cancel-edit-button" class="button button-quiet" type="button" hidden>
@@ -306,6 +307,9 @@
             <div class="section-heading">
               <p class="eyebrow">Volver a esos momentos</p>
               <h1 id="memories-title">Nuestros recuerdos</h1>
+              <button id="surprise-memory-button" class="button button-quiet surprise-memory-button" type="button">
+                <span aria-hidden="true">✦</span> Sorprendeme ♥
+              </button>
             </div>
 
             <div class="filters-disclosure">
@@ -445,6 +449,14 @@
                           <select id="folder-cover-folder" aria-label="Filtrar fotografías por carpeta">
                             <option value="">Elegí una carpeta…</option>
                           </select>
+                          <div class="folder-cover-collage-toolbar">
+                            <button id="folder-cover-collage-mode" class="button button-quiet" type="button">Crear portada tipo collage</button>
+                            <div id="folder-cover-collage-actions" class="folder-cover-collage-actions" hidden>
+                              <span id="folder-cover-collage-count" class="muted-text">0 seleccionadas</span>
+                              <button id="folder-cover-collage-create" class="button button-primary" type="button" disabled>Crear collage</button>
+                              <button id="folder-cover-collage-cancel" class="button button-quiet" type="button">Cancelar</button>
+                            </div>
+                          </div>
                           <div id="folder-cover-gallery-list" class="folder-cover-gallery-list" role="group" aria-label="Fotografías de la carpeta seleccionada"></div>
                           <p id="folder-cover-gallery-empty" class="folder-cover-gallery-empty" hidden></p>
                         </div>
@@ -568,6 +580,18 @@
       </form>
     </dialog>
 
+    <dialog id="memory-draft-restore-dialog" class="memory-draft-restore-dialog" aria-labelledby="memory-draft-restore-title">
+      <div class="memory-draft-restore-card">
+        <p class="eyebrow">Un recuerdo quedó a medio camino</p>
+        <h2 id="memory-draft-restore-title">¿Seguimos donde lo dejamos?</h2>
+        <p id="memory-draft-restore-description">Encontramos un borrador guardado en este dispositivo.</p>
+        <div class="memory-draft-restore-actions">
+          <button id="memory-draft-discard" class="button button-quiet" type="button">Descartar borrador</button>
+          <button id="memory-draft-restore" class="button button-primary" type="button">Continuar</button>
+        </div>
+      </div>
+    </dialog>
+
     <!-- Reproductor de videos a pantalla completa -->
     <dialog id="video-viewer-dialog" class="video-viewer-dialog" aria-labelledby="video-viewer-title">
       <div class="video-viewer-layout">
@@ -631,6 +655,28 @@
           <p id="photo-viewer-description" class="photo-viewer-description" hidden></p>
           <p id="photo-viewer-general-description" class="photo-viewer-general-description" hidden></p>
         </div>
+        <section id="photo-voice-notes-area" class="photo-voice-notes-area" aria-label="Mensajes de voz de este recuerdo" hidden>
+          <div class="photo-voice-notes-heading">
+            <div>
+              <h3>Voces que acompañan este recuerdo</h3>
+              <p>Pequeños mensajes para volver a escuchar.</p>
+            </div>
+            <button id="photo-add-voice-note" class="button button-quiet" type="button">＋ Grabar voz</button>
+          </div>
+          <div id="photo-voice-note-list" class="photo-voice-note-list"></div>
+          <div id="photo-voice-note-composer" class="photo-voice-note-composer" hidden>
+            <p id="photo-voice-note-status" class="photo-voice-note-status" role="status" aria-live="polite">Preparado para grabar.</p>
+            <div class="photo-voice-note-controls">
+              <button id="photo-voice-note-start" class="button button-secondary" type="button">Empezar a grabar</button>
+              <button id="photo-voice-note-stop" class="button button-quiet" type="button" disabled>Terminar</button>
+              <audio id="photo-voice-note-preview" controls hidden></audio>
+            </div>
+            <div class="photo-voice-note-actions">
+              <button id="photo-voice-note-cancel" class="button button-quiet" type="button">Cancelar</button>
+              <button id="photo-voice-note-save" class="button button-primary" type="button" disabled>Guardar mensaje</button>
+            </div>
+          </div>
+        </section>
       </div>
     </dialog>
 

@@ -1,5 +1,0 @@
-Nuestros recuerdos — versión de desarrollo
-Fecha: 2026-12-22
-Base: recuerdos-edicion-enfocada-y-colores.zip
-Cambios: edición enfocada de recuerdos, overlays de cámara/audio, preview de cámara oculto hasta activar, botón volver arriba y acceso al inicio de carpeta; scroll a la tarjeta editada.
-Estado: candidato para pruebas manuales. No desplegar directamente en producción.

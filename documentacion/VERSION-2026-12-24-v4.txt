@@ -1,0 +1,6 @@
+Corrección del flujo de recorte de fotografías existentes.
+Base: recuerdos-carga-200mb-y-recorte-fix-mime-type.zip.
+El recortador reutiliza primero File/URL/caché original y solo descarga desde Drive cuando hace falta. Muestra progreso real durante la descarga por fragmentos.
+Se corrigió el bloqueo global anidado: al preparar una foto desde un formulario de edición ya bloqueado, se muestra el spinner temporal sin incrementar globalLoadingCount ni dejar el formulario oculto.
+Las lecturas de multimedia terminan con timeout por llamada de 90 segundos; las subidas conservan su timeout mayor.
+Producción: sin modificar. Versión candidata pendiente de confirmación del usuario.

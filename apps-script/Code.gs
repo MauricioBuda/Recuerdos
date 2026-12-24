@@ -17,6 +17,7 @@ const RESUMABLE_UPLOAD_STATE_PREFIX = "NR_UPLOAD_STATE_";
 const RESUMABLE_UPLOAD_KEY_PREFIX = "NR_UPLOAD_KEY_";
 const RESUMABLE_UPLOAD_TTL_MS = 6 * 24 * 60 * 60 * 1000;
 const MAX_PORTADA_CARPETA_BYTES = 5 * 1024 * 1024;
+const MAX_VOICE_NOTE_BYTES = 10 * 1024 * 1024;
 
 // Copias semanales del índice JSON. No incluye archivos multimedia.
 const CARPETA_COPIAS_SEGURIDAD = "copias_seguridad";
@@ -118,6 +119,17 @@ function apiGetData(idToken) {
         generalDescription: recuerdo.generalDescription || "",
         memoryDate: recuerdo.memoryDate || "",
         isFavorite: recuerdo.isFavorite === true,
+        voiceNotes: Array.isArray(recuerdo.voiceNotes) ? recuerdo.voiceNotes.map(function (note) {
+          return {
+            id: String(note.id || ""),
+            fileName: String(note.fileName || "Mensaje de voz"),
+            fileType: String(note.fileType || "audio/webm"),
+            size: Number(note.size || 0),
+            durationMs: Number(note.durationMs || 0),
+            createdAt: String(note.createdAt || ""),
+            createdBy: String(note.createdBy || "")
+          };
+        }) : [],
         uploadedAt: recuerdo.uploadedAt || "",
         updatedAt: recuerdo.updatedAt || ""
       };
@@ -556,6 +568,7 @@ function apiSaveMemory(idToken, entrada) {
       isFavorite: entrada.isFavorite === undefined
         ? Boolean(existente && existente.isFavorite === true)
         : entrada.isFavorite,
+      voiceNotes: existente && Array.isArray(existente.voiceNotes) ? existente.voiceNotes : [],
       lastUploadKey: idempotencyKey || (existente ? String(existente.lastUploadKey || "") : ""),
       uploadedAt: existente ? existente.uploadedAt : ahora,
       updatedAt: ahora
@@ -913,6 +926,125 @@ function apiCommitMemoryUpload(idToken, entrada) {
   return saved;
 }
 
+function apiAddVoiceNote(idToken, entrada) {
+  const usuario = verificarUsuarioFirebase_(idToken);
+  entrada = entrada || {};
+  const memoryId = String(entrada.memoryId || "").trim();
+  const noteId = String(entrada.noteId || Utilities.getUuid()).trim();
+  const fileName = normalizarNombreArchivo_(entrada.fileName || "mensaje-de-voz.webm");
+  const mimeType = String(entrada.mimeType || "audio/webm").slice(0, 150);
+  const base64 = String(entrada.base64 || "");
+  const durationMs = Math.max(0, Math.min(180000, Number(entrada.durationMs || 0)));
+  if (!memoryId) throw new Error("No se identificó la fotografía a la que pertenece el mensaje.");
+  if (!noteId || noteId.length > 128) throw new Error("El identificador del mensaje de voz no es válido.");
+  if (!fileName || !base64) throw new Error("La grabación llegó vacía o sin nombre.");
+  if (mimeType.indexOf("audio/") !== 0) throw new Error("El archivo del mensaje no tiene un formato de audio válido.");
+  if (base64.length > Math.ceil(MAX_VOICE_NOTE_BYTES * 4 / 3) + 16) {
+    throw new Error("El mensaje de voz supera el límite de 10 MB.");
+  }
+  const bytes = Utilities.base64Decode(base64);
+  if (!bytes.length || bytes.length > MAX_VOICE_NOTE_BYTES) throw new Error("El mensaje de voz está vacío o supera el límite de 10 MB.");
+  const blob = Utilities.newBlob(bytes, mimeType, fileName);
+
+  return conBloqueo_(function () {
+    const datos = leerDatos_();
+    const recuerdo = datos.memories.find(function (item) { return item.id === memoryId; });
+    if (!recuerdo || (recuerdo.mediaType || "") !== "image" || !recuerdo.driveFileId) {
+      throw new Error("La fotografía ya no está disponible para asociarle un mensaje de voz.");
+    }
+    if (!Array.isArray(recuerdo.voiceNotes)) recuerdo.voiceNotes = [];
+    const existente = recuerdo.voiceNotes.find(function (item) { return item.id === noteId; });
+    if (existente) {
+      return {
+        id: existente.id,
+        fileName: existente.fileName,
+        fileType: existente.fileType,
+        size: Number(existente.size || 0),
+        durationMs: Number(existente.durationMs || 0),
+        createdAt: existente.createdAt || "",
+        createdBy: existente.createdBy || usuario.email
+      };
+    }
+    const carpetaArchivos = obtenerCarpetaArchivos_();
+    const audioDrive = carpetaArchivos.createFile(blob);
+    const note = {
+      id: noteId,
+      driveFileId: audioDrive.getId(),
+      fileName: fileName,
+      fileType: audioDrive.getMimeType() || mimeType,
+      size: bytes.length,
+      durationMs: durationMs,
+      createdAt: new Date().toISOString(),
+      createdBy: usuario.email
+    };
+    recuerdo.voiceNotes.push(note);
+    recuerdo.updatedAt = new Date().toISOString();
+    try {
+      escribirDatos_(datos);
+    } catch (error) {
+      audioDrive.setTrashed(true);
+      throw error;
+    }
+    return {
+      id: note.id,
+      fileName: note.fileName,
+      fileType: note.fileType,
+      size: note.size,
+      durationMs: note.durationMs,
+      createdAt: note.createdAt,
+      createdBy: note.createdBy
+    };
+  });
+}
+
+function apiGetVoiceNote(idToken, entrada) {
+  verificarUsuarioFirebase_(idToken);
+  entrada = entrada || {};
+  const memoryId = String(entrada.memoryId || "").trim();
+  const noteId = String(entrada.noteId || "").trim();
+  if (!memoryId || !noteId) throw new Error("Falta identificar el mensaje de voz.");
+  const datos = leerDatos_();
+  const recuerdo = datos.memories.find(function (item) { return item.id === memoryId; });
+  const note = recuerdo && Array.isArray(recuerdo.voiceNotes)
+    ? recuerdo.voiceNotes.find(function (item) { return item.id === noteId; })
+    : null;
+  if (!note || !note.driveFileId) throw new Error("Este mensaje de voz ya no está disponible.");
+  const file = DriveApp.getFileById(note.driveFileId);
+  if (file.isTrashed() || !archivoDentroDeCarpeta_(file, obtenerCarpetaArchivos_().getId())) {
+    throw new Error("El mensaje de voz no pertenece al almacenamiento autorizado de esta aplicación.");
+  }
+  const blob = file.getBlob();
+  const bytes = blob.getBytes();
+  if (bytes.length > MAX_VOICE_NOTE_BYTES) throw new Error("El mensaje de voz supera el límite actual de reproducción.");
+  return {
+    dataUrl: "data:" + (blob.getContentType() || "audio/webm") + ";base64," + Utilities.base64Encode(bytes),
+    fileName: file.getName(),
+    fileType: blob.getContentType() || "audio/webm",
+    size: bytes.length
+  };
+}
+
+function apiDeleteVoiceNote(idToken, entrada) {
+  verificarUsuarioFirebase_(idToken);
+  entrada = entrada || {};
+  const memoryId = String(entrada.memoryId || "").trim();
+  const noteId = String(entrada.noteId || "").trim();
+  if (!memoryId || !noteId) throw new Error("Falta identificar el mensaje de voz.");
+  return conBloqueo_(function () {
+    const datos = leerDatos_();
+    const recuerdo = datos.memories.find(function (item) { return item.id === memoryId; });
+    if (!recuerdo || !Array.isArray(recuerdo.voiceNotes)) throw new Error("No encontramos ese mensaje de voz.");
+    const index = recuerdo.voiceNotes.findIndex(function (item) { return item.id === noteId; });
+    if (index < 0) return { ok: true, alreadyDeleted: true };
+    const note = recuerdo.voiceNotes[index];
+    recuerdo.voiceNotes.splice(index, 1);
+    recuerdo.updatedAt = new Date().toISOString();
+    escribirDatos_(datos);
+    if (note.driveFileId) enviarArchivoAlaPapeleraSiEsNuestro_(note.driveFileId);
+    return { ok: true, id: noteId };
+  });
+}
+
 function apiSetMemoryFavorite(idToken, id, isFavorite) {
   verificarUsuarioFirebase_(idToken);
   id = String(id || "").trim();
@@ -965,6 +1097,11 @@ function apiDeleteMemory(idToken, id) {
     escribirDatos_(datos);
     if (recuerdo.driveFileId) enviarArchivoAlaPapeleraSiEsNuestro_(recuerdo.driveFileId);
     if (recuerdo.optimizedDriveFileId) enviarArchivoAlaPapeleraSiEsNuestro_(recuerdo.optimizedDriveFileId);
+    if (Array.isArray(recuerdo.voiceNotes)) {
+      recuerdo.voiceNotes.forEach(function (note) {
+        if (note && note.driveFileId) enviarArchivoAlaPapeleraSiEsNuestro_(note.driveFileId);
+      });
+    }
     return { ok: true, id: id };
   });
 }
