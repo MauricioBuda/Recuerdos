@@ -1,0 +1,2 @@
+Corrección del bloqueo de carga al crear portadas tipo collage.
+Se utiliza el indicador global temporal para no anidar un segundo bloqueo dentro del editor de carpetas ni dejar oculto el formulario al completar el collage.

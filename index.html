@@ -436,26 +436,27 @@
                       <label for="folder-cover-memory">Tipo de portada</label>
                       <select id="folder-cover-memory" name="folderCoverMemory">
                         <option value="">Usar icono seleccionado</option>
+                        <option value="__gallery__">Elegir o cambiar una foto de tus recuerdos…</option>
                         <option value="__device__">Elegir una foto de este dispositivo…</option>
                       </select>
                       <input id="folder-cover-file" name="folderCoverFile" type="file" accept="image/*" hidden />
 
                       <div class="folder-cover-gallery-picker">
-                        <button id="folder-cover-gallery-toggle" class="button button-quiet" type="button" aria-expanded="false" aria-controls="folder-cover-gallery">
-                          Elegir una foto ya guardada…
-                        </button>
+                        <div class="folder-cover-picker-actions">
+                          <button id="folder-cover-gallery-toggle" class="button button-quiet" type="button" aria-expanded="false" aria-controls="folder-cover-gallery">
+                            Elegir o cambiar foto ya guardada…
+                          </button>
+                          <button id="folder-cover-collage-mode" class="button button-quiet" type="button">Crear o cambiar collage…</button>
+                        </div>
                         <div id="folder-cover-gallery" class="folder-cover-gallery" hidden>
                           <label for="folder-cover-folder">Primero elegí una carpeta</label>
                           <select id="folder-cover-folder" aria-label="Filtrar fotografías por carpeta">
                             <option value="">Elegí una carpeta…</option>
                           </select>
-                          <div class="folder-cover-collage-toolbar">
-                            <button id="folder-cover-collage-mode" class="button button-quiet" type="button">Crear portada tipo collage</button>
-                            <div id="folder-cover-collage-actions" class="folder-cover-collage-actions" hidden>
-                              <span id="folder-cover-collage-count" class="muted-text">0 seleccionadas</span>
-                              <button id="folder-cover-collage-create" class="button button-primary" type="button" disabled>Crear collage</button>
-                              <button id="folder-cover-collage-cancel" class="button button-quiet" type="button">Cancelar</button>
-                            </div>
+                          <div id="folder-cover-collage-actions" class="folder-cover-collage-actions" hidden>
+                            <span id="folder-cover-collage-count" class="muted-text">0 de 4 fotos seleccionadas</span>
+                            <button id="folder-cover-collage-create" class="button button-primary" type="button" disabled>Crear collage</button>
+                            <button id="folder-cover-collage-cancel" class="button button-quiet" type="button">Cancelar</button>
                           </div>
                           <div id="folder-cover-gallery-list" class="folder-cover-gallery-list" role="group" aria-label="Fotografías de la carpeta seleccionada"></div>
                           <p id="folder-cover-gallery-empty" class="folder-cover-gallery-empty" hidden></p>
@@ -721,6 +722,19 @@
     </div>
 
     <div id="favorites-toast" class="favorites-toast" role="status" aria-live="polite" hidden></div>
+
+    <dialog id="folder-cover-collage-dialog" class="folder-cover-collage-dialog" aria-labelledby="folder-cover-collage-dialog-title">
+      <div class="folder-cover-collage-dialog-layout">
+        <header class="folder-cover-collage-dialog-header">
+          <p class="eyebrow">Una portada con nuestros momentos</p>
+          <h2 id="folder-cover-collage-dialog-title">Elegí las fotografías</h2>
+          <p>Elegí una carpeta y seleccioná entre 2 y 4 fotos. Después vas a volver a la personalización para guardar la portada.</p>
+        </header>
+        <div id="folder-cover-collage-dialog-body" class="folder-cover-collage-dialog-body"></div>
+        <div id="folder-cover-collage-dialog-status" class="folder-cover-collage-dialog-status" role="status" aria-live="polite" hidden></div>
+        <footer id="folder-cover-collage-dialog-footer" class="folder-cover-collage-dialog-footer"></footer>
+      </div>
+    </dialog>
 
     <dialog id="photo-crop-dialog" class="photo-crop-dialog" aria-label="Recortar fotografía">
       <div class="photo-crop-layout">

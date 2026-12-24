@@ -1,0 +1,4 @@
+Versión candidata: correcciones de collage y sorpresa
+Base: recuerdos-sorprendeme-voces-collages-borradores-fix-collage-loading.zip
+Cambios: collage siempre disponible, selector enfocado con guardar/cancelar, reemplazo de portadas desde galería, animación de aparición para Sorprendeme.
+Estado: candidata pendiente de validación del usuario. Producción intacta.

@@ -68,6 +68,10 @@ const elements = {
   folderCoverCollageCount: $("#folder-cover-collage-count"),
   folderCoverCollageCreate: $("#folder-cover-collage-create"),
   folderCoverCollageCancel: $("#folder-cover-collage-cancel"),
+  folderCoverCollageDialog: $("#folder-cover-collage-dialog"),
+  folderCoverCollageDialogBody: $("#folder-cover-collage-dialog-body"),
+  folderCoverCollageDialogFooter: $("#folder-cover-collage-dialog-footer"),
+  folderCoverCollageDialogStatus: $("#folder-cover-collage-dialog-status"),
   folderCoverFile: $("#folder-cover-file"),
   folderCoverPreview: $("#folder-cover-preview"),
   folderCoverCropper: $("#folder-cover-cropper"),
@@ -329,6 +333,10 @@ const state = {
   folderCoverRequests: new Map(),
   folderCoverCollageMode: false,
   folderCoverCollageSelection: new Set(),
+  folderCoverCollageBusy: false,
+  folderCoverGalleryPlaceholder: null,
+  folderCoverCollageActionsPlaceholder: null,
+  folderCoverCollageDialogPlaceholder: null,
   folderOrderOpen: false,
   folderOrderDraft: [],
   folderOrderDraggedId: "",
@@ -4340,7 +4348,7 @@ function setFolderCoverGalleryOpen(open) {
   elements.folderCoverGallery.hidden = !isOpen;
   elements.folderCoverGalleryToggle?.setAttribute("aria-expanded", String(isOpen));
   if (elements.folderCoverGalleryToggle) {
-    elements.folderCoverGalleryToggle.textContent = isOpen ? "Ocultar fotografías guardadas" : "Elegir una foto ya guardada…";
+    elements.folderCoverGalleryToggle.textContent = isOpen ? "Ocultar fotografías guardadas" : "Elegir o cambiar foto ya guardada…";
   }
   if (isOpen) {
     refreshFolderCoverGalleryFolders();
@@ -4365,32 +4373,127 @@ function updateFolderCoverCollageControls() {
     elements.folderCoverCollageCount.textContent = `${count} de 4 fotos seleccionadas`;
   }
   if (elements.folderCoverCollageCreate) {
-    elements.folderCoverCollageCreate.disabled = state.folderCoverCollageSelection.size < 2 || state.folderCoverCollageSelection.size > 4;
+    elements.folderCoverCollageCreate.disabled = state.folderCoverCollageBusy || state.folderCoverCollageSelection.size < 2 || state.folderCoverCollageSelection.size > 4;
   }
+  if (elements.folderCoverCollageCancel) elements.folderCoverCollageCancel.disabled = state.folderCoverCollageBusy;
+  if (elements.folderCoverGalleryList) elements.folderCoverGalleryList.inert = state.folderCoverCollageBusy;
+}
+
+function moveFolderCoverCollageNodesIntoDialog() {
+  const gallery = elements.folderCoverGallery;
+  const actions = elements.folderCoverCollageActions;
+  const dialogBody = elements.folderCoverCollageDialogBody;
+  const dialogFooter = elements.folderCoverCollageDialogFooter;
+  const dialog = elements.folderCoverCollageDialog;
+  if (!gallery || !actions || !dialogBody || !dialogFooter || !dialog) return false;
+
+  if (!state.folderCoverCollageDialogPlaceholder && dialog.parentNode !== document.body && dialog.parentNode) {
+    state.folderCoverCollageDialogPlaceholder = document.createComment("folder-cover-collage-dialog-position");
+    dialog.parentNode.insertBefore(state.folderCoverCollageDialogPlaceholder, dialog);
+  }
+  if (dialog.parentNode !== document.body) document.body.append(dialog);
+
+  if (!state.folderCoverGalleryPlaceholder && gallery.parentNode) {
+    state.folderCoverGalleryPlaceholder = document.createComment("folder-cover-gallery-position");
+    gallery.parentNode.insertBefore(state.folderCoverGalleryPlaceholder, gallery);
+  }
+  if (!state.folderCoverCollageActionsPlaceholder && actions.parentNode) {
+    state.folderCoverCollageActionsPlaceholder = document.createComment("folder-cover-collage-actions-position");
+    actions.parentNode.insertBefore(state.folderCoverCollageActionsPlaceholder, actions);
+  }
+
+  dialogBody.append(gallery);
+  dialogFooter.append(actions);
+  gallery.hidden = false;
+  return true;
+}
+
+function restoreFolderCoverCollageNodes() {
+  const gallery = elements.folderCoverGallery;
+  const actions = elements.folderCoverCollageActions;
+  const galleryPlaceholder = state.folderCoverGalleryPlaceholder;
+  const actionsPlaceholder = state.folderCoverCollageActionsPlaceholder;
+
+  if (gallery && galleryPlaceholder?.parentNode) {
+    galleryPlaceholder.parentNode.insertBefore(gallery, galleryPlaceholder);
+    galleryPlaceholder.remove();
+  }
+  if (actions && actionsPlaceholder?.parentNode) {
+    actionsPlaceholder.parentNode.insertBefore(actions, actionsPlaceholder);
+    actionsPlaceholder.remove();
+  }
+  const dialog = elements.folderCoverCollageDialog;
+  const dialogPlaceholder = state.folderCoverCollageDialogPlaceholder;
+  if (dialog && dialogPlaceholder?.parentNode) {
+    dialogPlaceholder.parentNode.insertBefore(dialog, dialogPlaceholder);
+    dialogPlaceholder.remove();
+  }
+
+  state.folderCoverGalleryPlaceholder = null;
+  state.folderCoverCollageActionsPlaceholder = null;
+  state.folderCoverCollageDialogPlaceholder = null;
+}
+
+function closeFolderCoverCollageDialog({ keepGalleryOpen = true } = {}) {
+  if (elements.folderCoverCollageDialog?.open) elements.folderCoverCollageDialog.close();
+  restoreFolderCoverCollageNodes();
+  state.folderCoverCollageMode = false;
+  state.folderCoverCollageBusy = false;
+  state.folderCoverCollageSelection.clear();
+  if (elements.folderCoverCollageDialogStatus) {
+    elements.folderCoverCollageDialogStatus.hidden = true;
+    elements.folderCoverCollageDialogStatus.textContent = "";
+  }
+  elements.folderCoverCollageDialog?.classList.remove("is-processing");
+  if (elements.folderCoverGalleryList) elements.folderCoverGalleryList.inert = false;
+  updateFolderCoverCollageControls();
+  setFolderCoverGalleryOpen(Boolean(keepGalleryOpen));
 }
 
 function startFolderCoverCollageMode() {
-  if (!elements.folderCoverFolder?.value) {
-    if (elements.folderCoverGalleryEmpty) {
-      elements.folderCoverGalleryEmpty.hidden = false;
-      elements.folderCoverGalleryEmpty.textContent = "Primero elegí una carpeta para crear el collage.";
-    }
+  if (!elements.folderCoverCollageDialog || typeof elements.folderCoverCollageDialog.showModal !== "function") {
+    showFavoriteToast("Este navegador no permite abrir el selector de collage. Actualizá el navegador e intentá nuevamente.", true);
     return;
   }
+  if (elements.folderCoverGallery?.hidden) setFolderCoverGalleryOpen(true);
+
+  // El diálogo se abre incluso si todavía no hay una carpeta elegida:
+  // el usuario puede seleccionar la carpeta desde el propio modo enfocado.
   state.folderCoverCollageMode = true;
+  state.folderCoverCollageBusy = false;
   state.folderCoverCollageSelection.clear();
   updateFolderCoverCollageControls();
   renderFolderCoverGallery();
   if (elements.folderCoverGalleryEmpty) {
     elements.folderCoverGalleryEmpty.hidden = false;
-    elements.folderCoverGalleryEmpty.textContent = "Elegí entre 2 y 4 fotografías para crear la portada.";
+    elements.folderCoverGalleryEmpty.textContent = elements.folderCoverFolder?.value
+      ? "Elegí entre 2 y 4 fotografías para crear la portada."
+      : "Primero elegí una carpeta; después vas a poder seleccionar entre 2 y 4 fotografías.";
+  }
+
+  if (!moveFolderCoverCollageNodesIntoDialog()) {
+    state.folderCoverCollageMode = false;
+    updateFolderCoverCollageControls();
+    showFavoriteToast("No pudimos abrir el selector de collage. Cerrá la personalización y volvé a intentarlo.", true);
+    return;
+  }
+
+  if (elements.folderCoverCollageDialogStatus) {
+    elements.folderCoverCollageDialogStatus.hidden = true;
+    elements.folderCoverCollageDialogStatus.textContent = "";
+  }
+  try {
+    if (!elements.folderCoverCollageDialog.open) elements.folderCoverCollageDialog.showModal();
+    window.requestAnimationFrame(() => elements.folderCoverFolder?.focus({ preventScroll: true }));
+  } catch (error) {
+    console.error("No se pudo abrir el selector de collage:", error);
+    closeFolderCoverCollageDialog({ keepGalleryOpen: true });
+    showFavoriteToast("No pudimos abrir el selector de collage. Volvé a intentarlo.", true);
   }
 }
 
 function cancelFolderCoverCollageMode() {
-  state.folderCoverCollageMode = false;
-  state.folderCoverCollageSelection.clear();
-  updateFolderCoverCollageControls();
+  closeFolderCoverCollageDialog({ keepGalleryOpen: true });
   renderFolderCoverGallery();
 }
 
@@ -4461,17 +4564,24 @@ function getFolderCollageCells(count, width, height, gap = 10) {
 
 async function createFolderCoverCollage() {
   const ids = [...state.folderCoverCollageSelection];
-  if (ids.length < 2 || ids.length > 4 || state.isSavingFolder) return;
+  if (ids.length < 2 || ids.length > 4 || state.isSavingFolder || state.folderCoverCollageBusy) return;
   const selected = ids.map((id) => state.memories.find((memory) => memory.id === id)).filter(Boolean);
   if (selected.length !== ids.length || selected.some((memory) => memory.mediaType !== "image")) {
-    showFavoriteToast("Una de las fotografías ya no está disponible. Volvé a seleccionarlas.", true);
+    if (elements.folderCoverCollageDialogStatus) {
+      elements.folderCoverCollageDialogStatus.textContent = "Una de las fotografías ya no está disponible. Volvé a seleccionarlas.";
+      elements.folderCoverCollageDialogStatus.hidden = false;
+    }
     return;
   }
 
-  // El formulario de personalización ya mantiene un bloqueo global activo.
-  // Usamos el indicador temporal para mostrar el progreso del collage sin
-  // incrementar el contador ni dejar el formulario oculto al finalizar.
-  const stopLoading = beginTemporaryGlobalLoading("Armando una portada con nuestros momentos…");
+  state.folderCoverCollageBusy = true;
+  if (elements.folderCoverCollageDialogStatus) {
+    elements.folderCoverCollageDialogStatus.textContent = "Armando una portada con nuestros momentos…";
+    elements.folderCoverCollageDialogStatus.hidden = false;
+  }
+  elements.folderCoverCollageDialog?.classList.add("is-processing");
+  updateFolderCoverCollageControls();
+
   try {
     const images = [];
     for (const memory of selected) {
@@ -4498,27 +4608,33 @@ async function createFolderCoverCollage() {
     }
     if (blob.size > MAX_FOLDER_COVER_BYTES) throw new Error("El collage quedó demasiado pesado. Elegí otras fotografías e intentá nuevamente.");
 
+    closeFolderCoverCollageDialog({ keepGalleryOpen: false });
     clearPendingFolderCover();
     const fileName = `collage-recuerdos-${Date.now()}.${extension}`;
     state.pendingFolderCoverFile = new File([blob], fileName, { type: blob.type || "image/jpeg", lastModified: Date.now() });
     state.pendingFolderCoverPreviewUrl = URL.createObjectURL(blob);
     if (elements.folderCoverMemory) elements.folderCoverMemory.value = "__device__";
     state.lastFolderCoverSelection = "__device__";
-    state.folderCoverCollageMode = false;
-    state.folderCoverCollageSelection.clear();
     updateFolderIconControl();
-    updateFolderCoverCollageControls();
-    if (elements.folderCoverGallery) elements.folderCoverGallery.hidden = true;
-    if (elements.folderCoverGalleryToggle) elements.folderCoverGalleryToggle.setAttribute("aria-expanded", "false");
+    setFolderCoverGalleryOpen(false);
     showFolderCoverPreview(state.pendingFolderCoverPreviewUrl, `Collage de ${selected.length} fotografías`);
     if (elements.folderCoverFileName) elements.folderCoverFileName.textContent = `Collage de ${selected.length} fotografías`;
     setFolderCoverPosition(50, 50);
-    showFavoriteToast("La portada tipo collage está lista. Guardá la personalización para aplicarla.");
+    setMessage(elements.folderFormMessage, "¡Collage listo! Para aplicarlo, presioná «Guardar personalización».", "success");
+    showFavoriteToast("¡Collage listo! ♥ Falta guardar la personalización para aplicarlo.");
   } catch (error) {
     console.error("No se pudo crear el collage de portada:", error);
-    showFavoriteToast(getFriendlyErrorMessage(error, { action: "create-folder-collage" }), true);
+    const friendlyMessage = getFriendlyErrorMessage(error, { action: "create-folder-collage" });
+    if (elements.folderCoverCollageDialogStatus) {
+      elements.folderCoverCollageDialogStatus.textContent = friendlyMessage;
+      elements.folderCoverCollageDialogStatus.hidden = false;
+    }
+    showFavoriteToast(friendlyMessage, true);
   } finally {
-    stopLoading();
+    state.folderCoverCollageBusy = false;
+    elements.folderCoverCollageDialog?.classList.remove("is-processing");
+    if (elements.folderCoverGalleryList) elements.folderCoverGalleryList.inert = false;
+    updateFolderCoverCollageControls();
   }
 }
 
@@ -4728,6 +4844,7 @@ function refreshFolderCoverOptions() {
 
   select.replaceChildren();
   select.add(new Option(`Usar icono seleccionado: ${elements.folderIcon?.value || "🖼️"}`, ""));
+  select.add(new Option("Elegir o cambiar una foto de tus recuerdos…", "__gallery__"));
   select.add(new Option("Elegir una foto de este dispositivo…", "__device__"));
   if (currentFolder?.coverDriveFileId) {
     select.add(new Option("Mantener foto personalizada actual", "__stored__"));
@@ -4740,12 +4857,15 @@ function refreshFolderCoverOptions() {
   select.value = selected;
   state.lastFolderCoverSelection = select.value;
   updateFolderIconControl();
+  updateFolderCoverCollageControls();
 
   if (elements.folderCoverFolder) {
     elements.folderCoverFolder.value = "";
     refreshFolderCoverGalleryFolders();
   }
-  setFolderCoverGalleryOpen(Boolean(currentFolder?.coverMemoryId));
+  // Si ya hay una portada personalizada (incluido un collage), dejar a mano
+  // la galería para poder reemplazarla o crear otro collage.
+  setFolderCoverGalleryOpen(Boolean(currentFolder?.coverMemoryId || currentFolder?.coverDriveFileId));
 }
 
 function resetFolderForm() {
@@ -5044,6 +5164,24 @@ function handleFolderCoverSelectionChange() {
     return;
   }
 
+  if (selection === "__gallery__") {
+    // Es una acción de navegación, no una selección de portada: conservar
+    // el icono/foto actual mientras se abre la galería para reemplazarla.
+    const previous = state.lastFolderCoverSelection || "";
+    elements.folderCoverMemory.value = previous;
+    setFolderCoverGalleryOpen(true);
+    refreshFolderCoverGalleryFolders();
+    const currentMemory = state.memories.find((memory) => memory.id === previous);
+    if (currentMemory && elements.folderCoverFolder) {
+      elements.folderCoverFolder.value = currentMemory.folderId || "__unassigned__";
+    }
+    renderFolderCoverGallery();
+    if (elements.folderFormMessage) {
+      setMessage(elements.folderFormMessage, "Elegí una fotografía de la galería para reemplazar la portada actual. También podés crear un collage.", "");
+    }
+    return;
+  }
+
   clearPendingFolderCover();
   state.lastFolderCoverSelection = selection;
   updateFolderIconControl();
@@ -5056,7 +5194,7 @@ function handleFolderCoverSelectionChange() {
   if (selection === "__stored__") {
     const folder = state.folders.find((item) => item.id === state.editingFolderId);
     setFolderCoverPosition(folder?.coverPositionX ?? 50, folder?.coverPositionY ?? 50);
-    setFolderCoverGalleryOpen(false);
+    setFolderCoverGalleryOpen(true);
     void showStoredFolderCoverPreview();
     return;
   }
@@ -5079,10 +5217,20 @@ elements.folderCoverGalleryToggle?.addEventListener("click", () => {
   setFolderCoverGalleryOpen(open);
 });
 elements.folderCoverFolder?.addEventListener("change", () => {
-  state.folderCoverCollageMode = false;
+  // Si el selector está dentro del diálogo modal, cambiar de carpeta mantiene
+  // el modo collage activo y limpia únicamente la selección anterior.
   state.folderCoverCollageSelection.clear();
   updateFolderCoverCollageControls();
   renderFolderCoverGallery();
+});
+elements.folderCoverCollageDialog?.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  if (!state.folderCoverCollageBusy) cancelFolderCoverCollageMode();
+});
+elements.folderCoverCollageDialog?.addEventListener("click", (event) => {
+  if (event.target === elements.folderCoverCollageDialog && !state.folderCoverCollageBusy) {
+    cancelFolderCoverCollageMode();
+  }
 });
 elements.folderCoverCollageMode?.addEventListener("click", startFolderCoverCollageMode);
 elements.folderCoverCollageCancel?.addEventListener("click", cancelFolderCoverCollageMode);
@@ -5122,8 +5270,12 @@ elements.folderCoverClear?.addEventListener("click", () => {
   if (elements.folderCoverMemory) elements.folderCoverMemory.value = "";
   state.lastFolderCoverSelection = "";
   resetFolderCoverPosition();
-  setFolderCoverGalleryOpen(false);
   updateFolderIconControl();
+  // Dejar visible la galería permite elegir otra foto o generar un collage
+  // inmediatamente, sin tener que volver a descubrir el selector.
+  setFolderCoverGalleryOpen(true);
+  refreshFolderCoverGalleryFolders();
+  renderFolderCoverGallery();
 });
 
 elements.folderCoverResetPosition?.addEventListener("click", resetFolderCoverPosition);
@@ -6556,6 +6708,7 @@ let photoViewerOriginalAttempted = false;
 let photoViewerOriginalLoadPromise = null;
 let photoViewerNavigationMemories = [];
 let photoViewerCurrentIndex = -1;
+let photoViewerSurpriseRevealPending = false;
 let photoViewerSwipeStart = null;
 const photoViewerPointers = new Map();
 let photoViewerGestureMode = "";
@@ -6779,6 +6932,18 @@ async function showPhotoViewerImage(url, requestNumber) {
   image.src = url;
   image.hidden = false;
   if (elements.photoViewerImageFrame) elements.photoViewerImageFrame.hidden = false;
+
+  if (photoViewerSurpriseRevealPending && elements.photoViewerImageFrame) {
+    photoViewerSurpriseRevealPending = false;
+    elements.photoViewerImageFrame.classList.remove("is-surprise-reveal");
+    void elements.photoViewerImageFrame.offsetWidth;
+    elements.photoViewerImageFrame.classList.add("is-surprise-reveal");
+    elements.photoViewerImageFrame.addEventListener("animationend", (event) => {
+      if (event.animationName === "surprise-photo-reveal") {
+        elements.photoViewerImageFrame?.classList.remove("is-surprise-reveal");
+      }
+    }, { once: true });
+  }
 
   if (typeof image.decode === "function") {
     await image.decode();
@@ -7197,7 +7362,7 @@ elements.photoVoiceNoteStop?.addEventListener("click", stopPhotoVoiceNoteRecordi
 elements.photoVoiceNoteCancel?.addEventListener("click", cancelPhotoVoiceNote);
 elements.photoVoiceNoteSave?.addEventListener("click", () => { void savePhotoVoiceNote(); });
 
-async function openPhotoViewer(memory, { preserveNavigation = false } = {}) {
+async function openPhotoViewer(memory, { preserveNavigation = false, surpriseReveal = false } = {}) {
   if (!elements.photoViewerDialog || !elements.photoViewerImage || !memory?.driveFileId) return;
 
   if (!preserveNavigation || !photoViewerNavigationMemories.length) {
@@ -7215,6 +7380,8 @@ async function openPhotoViewer(memory, { preserveNavigation = false } = {}) {
   const image = elements.photoViewerImage;
   const imageFrame = elements.photoViewerImageFrame;
   const dialog = elements.photoViewerDialog;
+  photoViewerSurpriseRevealPending = Boolean(surpriseReveal);
+  imageFrame?.classList.remove("is-surprise-reveal");
   photoViewerCurrentMemoryId = memory.id;
   photoViewerOriginalDisplayed = false;
   photoViewerOriginalAttempted = false;
@@ -7368,6 +7535,8 @@ function closePhotoViewer() {
   photoViewerCurrentMemoryId = "";
   photoViewerNavigationMemories = [];
   photoViewerCurrentIndex = -1;
+  photoViewerSurpriseRevealPending = false;
+  elements.photoViewerImageFrame?.classList.remove("is-surprise-reveal");
   photoViewerSwipeStart = null;
   photoViewerPointers.clear();
   photoViewerGestureMode = "";
@@ -8495,7 +8664,7 @@ async function surpriseMemory() {
   }
 
   if (memory.mediaType === "image") {
-    window.setTimeout(() => { void openPhotoViewer(memory); }, 350);
+    window.setTimeout(() => { void openPhotoViewer(memory, { surpriseReveal: true }); }, 350);
   } else if (memory.mediaType === "video") {
     window.setTimeout(() => { void openVideoViewer(memory); }, 350);
   } else if (memory.mediaType === "audio") {

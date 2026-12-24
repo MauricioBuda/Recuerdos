@@ -3627,3 +3627,151 @@ body.is-folder-order-open {
   .memory-draft-restore-actions { display: grid; grid-template-columns: 1fr; }
   .memory-draft-restore-actions .button { width: 100%; }
 }
+
+/* Selector enfocado para crear o volver a crear portadas tipo collage. */
+.folder-cover-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.folder-cover-picker-actions .button { min-height: 36px; }
+.folder-cover-collage-dialog {
+  width: min(760px, calc(100vw - 28px));
+  max-width: none;
+  max-height: min(90vh, 900px);
+  max-height: min(90dvh, 900px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 76%);
+  border-radius: 20px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: 0 24px 80px rgb(20 16 13 / 34%);
+}
+.folder-cover-collage-dialog[open] { display: block; }
+.folder-cover-collage-dialog::backdrop {
+  background: rgb(34 29 25 / 56%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.folder-cover-collage-dialog-layout {
+  display: flex;
+  max-height: min(90vh, 900px);
+  max-height: min(90dvh, 900px);
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+}
+.folder-cover-collage-dialog-header { flex: 0 0 auto; text-align: center; }
+.folder-cover-collage-dialog-header .eyebrow { margin: 0 0 5px; }
+.folder-cover-collage-dialog-header h2 { margin: 0; font-size: 20px; }
+.folder-cover-collage-dialog-header p:last-child { margin: 6px 0 0; color: var(--color-muted); font-size: 12px; line-height: 1.45; }
+.folder-cover-collage-dialog-body { display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.folder-cover-collage-dialog-body > .folder-cover-gallery {
+  display: flex;
+  height: 100%;
+  max-height: 100%;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.folder-cover-collage-dialog-body .folder-cover-gallery-list {
+  flex: 1 1 auto;
+  min-height: 150px;
+  max-height: none;
+  grid-auto-rows: minmax(58px, auto);
+  overscroll-behavior: contain;
+}
+.folder-cover-collage-dialog-footer {
+  flex: 0 0 auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+.folder-cover-collage-dialog-footer .folder-cover-collage-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.folder-cover-collage-dialog-footer .folder-cover-collage-count { margin-right: auto; }
+.folder-cover-collage-dialog-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--color-primary-hover);
+  background: var(--color-surface-soft);
+  font-size: 12px;
+  text-align: center;
+}
+.folder-cover-collage-dialog-status[hidden] { display: none !important; }
+.folder-cover-collage-dialog.is-processing .folder-cover-collage-dialog-status::before {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  border: 2px solid rgb(133 101 82 / 22%);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  content: "";
+  animation: global-loading-spin .75s linear infinite;
+}
+.folder-cover-collage-dialog.is-processing .folder-cover-gallery-list { pointer-events: none; opacity: .58; }
+.folder-cover-collage-dialog.is-processing .folder-cover-collage-dialog-footer { opacity: .76; }
+
+/* Aparición suave y enfocada para el recuerdo elegido por «Sorprendeme». */
+.photo-viewer-image-frame.is-surprise-reveal .photo-viewer-image {
+  animation: surprise-photo-reveal 1050ms cubic-bezier(.2, .72, .22, 1) both;
+}
+@keyframes surprise-photo-reveal {
+  0% { opacity: 0; filter: blur(16px); transform: scale(.94); }
+  38% { opacity: .62; filter: blur(7px); transform: scale(.975); }
+  72% { opacity: .94; filter: blur(1.5px); transform: scale(.995); }
+  100% { opacity: 1; filter: blur(0); transform: scale(1); }
+}
+
+@media (max-width: 600px) {
+  .folder-cover-picker-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .folder-cover-picker-actions .button { width: 100%; min-width: 0; }
+  .folder-cover-collage-dialog {
+    width: calc(100vw - 14px);
+    max-height: calc(100vh - 14px);
+    max-height: calc(100dvh - 14px);
+    border-radius: 16px;
+  }
+  .folder-cover-collage-dialog-layout {
+    max-height: calc(100vh - 14px);
+    max-height: calc(100dvh - 14px);
+    gap: 9px;
+    padding: 13px;
+  }
+  .folder-cover-collage-dialog-header h2 { font-size: 18px; }
+  .folder-cover-collage-dialog-body .folder-cover-gallery-list {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 120px;
+  }
+  .folder-cover-collage-dialog-footer .folder-cover-collage-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    width: 100%;
+  }
+  .folder-cover-collage-dialog-footer .folder-cover-collage-count { grid-column: 1 / -1; margin: 0; text-align: center; }
+  .folder-cover-collage-dialog-footer .folder-cover-collage-actions .button { width: 100%; min-width: 0; }
+}
+@media (max-width: 360px) {
+  .folder-cover-collage-dialog-layout { padding: 10px; }
+  .folder-cover-picker-actions .button { min-height: 38px; font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .photo-viewer-image-frame.is-surprise-reveal .photo-viewer-image { animation: none; }
+}

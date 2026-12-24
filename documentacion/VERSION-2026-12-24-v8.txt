@@ -1,0 +1,7 @@
+Versión candidata: collage reutilizable y sorpresa animada
+Base: recuerdos-sorprendeme-voces-collages-borradores-fix-collage-loading.zip
+Cambios: permitir regenerar/reemplazar collage, selector directo de fotos de galería, diálogo de selección enfocado incluso sin carpeta preseleccionada, animación suave para fotografías de «Sorprendeme».
+Archivos modificados: index.html, src/main.js, src/style.css.
+Backend/Bridge/Firebase: sin cambios.
+Producción: sin modificar.
+Estado: pendiente de prueba y aprobación del usuario.
