@@ -17,15 +17,15 @@ La actualización se concentra en `src/main.js`:
 - Los errores de cámara y micrófono distinguen permisos denegados, dispositivo no encontrado y dispositivo ocupado.
 - Los errores del visor y de carga diferida dan una indicación de cómo volver a intentar.
 
-## Caso especial: HTTP 400 durante una subida
+## Caso especial: errores durante las transferencias por partes
 
-El límite de validación de la aplicación sigue siendo 50 MB por archivo. No se modificó ese límite ni se implementó una carga por fragmentos.
+El límite actual de la aplicación es 200 MiB por archivo. Los archivos de hasta 5 MiB utilizan el envío directo; los mayores se transfieren mediante sesiones reanudables de Google Drive, en fragmentos secuenciales de 4 MiB.
 
-Cuando una subida de `save-memory` falla con HTTP 400 y el archivo original pesa 25 MB o más, la interfaz explica que el tamaño puede haber hecho que Apps Script rechazara la solicitud completa. El texto lo presenta como una posibilidad, no como una causa confirmada, y recomienda probar con un archivo de 20–25 MB o menos.
+Si Drive rechaza un fragmento, la interfaz explica que la transferencia no fue confirmada y permite reintentar el archivo. Antes de repetir una parte cuyo resultado sea incierto, la aplicación consulta el rango confirmado por Drive. Si la sesión fue rechazada o venció, queda marcada para que el siguiente intento inicie una sesión nueva.
 
-Si el HTTP 400 ocurre con un archivo menor, el mensaje no lo atribuye automáticamente al tamaño: explica que Google no aceptó la solicitud y recomienda comprobar que el archivo sea legible y compatible.
+Si la operación alcanza el límite de 200 MiB, se informa el tamaño y se solicita elegir una versión más liviana. Los errores de red y de HTTP no se atribuyen automáticamente al tamaño cuando no hay evidencia suficiente.
 
-Si se agota el tiempo de espera, se indica que Drive podría haber procesado el archivo sin que llegara la confirmación. Se recomienda revisar la galería y, si no aparece, utilizar el reintento individual. La cola actual ya utiliza una clave de idempotencia para evitar duplicados cuando el servidor sí alcanzó a guardar el archivo.
+Si se agota el tiempo de espera, se indica que Drive podría haber procesado el archivo sin que llegara la confirmación. Se recomienda revisar la galería y, si no aparece, utilizar el reintento individual. La cola utiliza una clave de idempotencia para evitar duplicados cuando el servidor sí alcanzó a guardar el archivo.
 
 ## Tipos de error contemplados
 
@@ -42,12 +42,10 @@ Si se agota el tiempo de espera, se indica que Drive podría haber procesado el 
 
 Los mensajes de validación que ya eran claros se conservan o se redactan con instrucciones más directas. Cuando no se puede determinar la causa, la aplicación no inventa una: presenta una explicación general, propone comprobar la conexión o volver a intentar y pide conservar el mensaje para diagnosticarlo.
 
-## Archivos modificados
+## Archivos modificados en la actualización inicial de mensajes
 
 - `src/main.js`
 
-No fue necesario modificar `Code.gs`, `Bridge.html`, Firebase, el formato del JSON ni los datos de Google Drive. Los mensajes emitidos por Apps Script son recibidos por el frontend y se normalizan antes de mostrarse.
+La ampliación posterior de transferencia por fragmentos agrega cambios en `Code.gs` y `Bridge.html`; las instrucciones específicas están en `ACTUALIZACION-CARGA-200MB-Y-RECORTE.md`.
 
-## Instalación
-
-No requiere actualizar Apps Script ni Firebase. Se actualiza únicamente el frontend mediante el procedimiento habitual de desarrollo y despliegue.
+Firebase, el formato del JSON y los datos existentes de Google Drive no se migran.

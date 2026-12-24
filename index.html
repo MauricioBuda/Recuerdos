@@ -156,6 +156,18 @@
                       <span id="existing-file-extension" class="filename-extension" aria-hidden="true"></span>
                     </div>
                     <span class="help-text">Este cambio renombra el archivo en Google Drive sin volver a subirlo.</span>
+                    <button id="existing-photo-crop-button" class="button button-quiet photo-crop-trigger existing-photo-crop-button" type="button" hidden aria-label="Recortar fotografía" title="Recortar fotografía">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><path d="M8 7.5 20 19M8 16.5 20 5M14 12l6 7"></path></svg>
+                      <span>Recortar fotografía</span>
+                    </button>
+                  </div>
+                </div>
+                <div id="existing-photo-crop-result" class="existing-photo-crop-result" hidden>
+                  <img id="existing-photo-crop-result-image" alt="Vista previa de la fotografía recortada" />
+                  <div class="existing-photo-crop-result-content">
+                    <strong>El recorte está listo</strong>
+                    <span>Al guardar los cambios, esta versión reemplazará la fotografía original.</span>
+                    <button id="existing-photo-crop-result-button" class="button button-quiet photo-crop-trigger" type="button">Ajustar recorte</button>
                   </div>
                 </div>
 
@@ -659,9 +671,36 @@
         <span id="upload-progress-fill" class="upload-progress-fill"></span>
       </div>
       <p id="upload-friendly-message" class="upload-friendly-message" aria-live="polite">Inmortalizando recuerdos ♥</p>
+      <p id="upload-duration-notice" class="upload-duration-notice" role="status" aria-live="polite" hidden></p>
     </div>
 
     <div id="favorites-toast" class="favorites-toast" role="status" aria-live="polite" hidden></div>
+
+    <dialog id="photo-crop-dialog" class="photo-crop-dialog" aria-label="Recortar fotografía">
+      <div class="photo-crop-layout">
+        <header class="photo-crop-header">
+          <div>
+            <h2>Recortar fotografía</h2>
+            <p>Arrastrá el marco para moverlo y las esquinas para ajustar el recorte.</p>
+          </div>
+          <button id="photo-crop-close" class="photo-crop-close" type="button" aria-label="Cerrar recorte">×</button>
+        </header>
+        <div id="photo-crop-stage" class="photo-crop-stage">
+          <img id="photo-crop-image" alt="Fotografía para recortar" draggable="false">
+          <div id="photo-crop-selection" class="photo-crop-selection" role="group" aria-label="Área seleccionada para el recorte">
+            <button class="photo-crop-handle photo-crop-handle-nw" type="button" data-crop-handle="nw" aria-label="Ajustar esquina superior izquierda"></button>
+            <button class="photo-crop-handle photo-crop-handle-ne" type="button" data-crop-handle="ne" aria-label="Ajustar esquina superior derecha"></button>
+            <button class="photo-crop-handle photo-crop-handle-sw" type="button" data-crop-handle="sw" aria-label="Ajustar esquina inferior izquierda"></button>
+            <button class="photo-crop-handle photo-crop-handle-se" type="button" data-crop-handle="se" aria-label="Ajustar esquina inferior derecha"></button>
+          </div>
+        </div>
+        <footer class="photo-crop-actions">
+          <button id="photo-crop-cancel" class="button button-quiet" type="button">Cancelar</button>
+          <button id="photo-crop-reset" class="button button-secondary" type="button">Restablecer</button>
+          <button id="photo-crop-apply" class="button button-primary" type="button">Aplicar recorte</button>
+        </footer>
+      </div>
+    </dialog>
 
     <!-- Bloqueo global para operaciones de guardado y carga. Permanece fuera de #app para seguir visible cuando la aplicación queda inert. -->
     <div id="global-loading-overlay" class="global-loading-overlay" hidden>

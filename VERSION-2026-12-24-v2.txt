@@ -1,0 +1,4 @@
+Corrección de la carga reanudable: se eliminó el encabezado Content-Length manual de las solicitudes UrlFetchApp. Apps Script calcula ese valor desde payload.
+Base: recuerdos-carga-200mb-y-recorte.zip.
+Se conservan el límite de 200 MiB, transferencia en fragmentos, recuperación por rangos y recortador de fotografías.
+Producción: sin modificar. Versión candidata pendiente de prueba real.

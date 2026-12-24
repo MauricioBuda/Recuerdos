@@ -121,6 +121,18 @@ const elements = {
   selectedFiles: $("#selected-files"),
   mediaSelectionFieldset: $("#media-selection-fieldset"),
   existingFileNameEditor: $("#existing-file-name-editor"),
+  existingPhotoCropButton: $("#existing-photo-crop-button"),
+  existingPhotoCropResult: $("#existing-photo-crop-result"),
+  existingPhotoCropResultImage: $("#existing-photo-crop-result-image"),
+  existingPhotoCropResultButton: $("#existing-photo-crop-result-button"),
+  photoCropDialog: $("#photo-crop-dialog"),
+  photoCropStage: $("#photo-crop-stage"),
+  photoCropImage: $("#photo-crop-image"),
+  photoCropSelection: $("#photo-crop-selection"),
+  photoCropCancel: $("#photo-crop-cancel"),
+  photoCropReset: $("#photo-crop-reset"),
+  photoCropApply: $("#photo-crop-apply"),
+  photoCropClose: $("#photo-crop-close"),
   existingFileName: $("#existing-file-name"),
   existingFileExtension: $("#existing-file-extension"),
   createSomethingFieldset: $("#create-something-fieldset"),
@@ -181,6 +193,7 @@ const elements = {
   uploadProgressFill: $("#upload-progress-fill"),
   uploadProgress: $("#upload-progress"),
   uploadFriendlyMessage: $("#upload-friendly-message"),
+  uploadDurationNotice: $("#upload-duration-notice"),
 
 
 
@@ -360,7 +373,11 @@ const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw2fk8dvKthMnej
 
 const BRIDGE_CHANNEL = "NUESTROS_RECUERDOS_DRIVE_BRIDGE_V1";
 
-const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_FILE_BYTES = 200 * 1024 * 1024;
+const DIRECT_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+const RESUMABLE_CHUNK_BYTES = 4 * 1024 * 1024; // múltiplo de 256 KiB requerido por Drive.
+const DIRECT_MEDIA_DOWNLOAD_MAX_BYTES = 5 * 1024 * 1024;
+const MEDIA_DOWNLOAD_CHUNK_BYTES = 4 * 1024 * 1024; // múltiplo de 256 KiB requerido por Drive.
 const MAX_OPTIMIZED_IMAGE_DIMENSION = 2560;
 const MAX_OPTIMIZED_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMAGE_CACHE_DB_NAME = "nuestros-recuerdos-image-cache";
@@ -580,15 +597,19 @@ async function callDriveBridge(action, payload = {}) {
   const requestContext = {
     action,
     fileName: payload?.file?.name || payload?.coverFile?.name || payload?.name || "",
-    fileSize: Number(payload?.file?.size || payload?.coverFile?.size || payload?.file?.bytes || 0),
+    fileSize: Number(payload?.file?.size || payload?.coverFile?.size || payload?.file?.bytes || payload?.fileSize || payload?.totalBytes || payload?.size || 0),
   };
 
   return new Promise((resolve, reject) => {
 
-    // Las transferencias de archivos grandes pueden tardar más que las operaciones comunes.
-    const requestTimeout = ["save-memory", "save-optimized-media", "get-media", "get-thumbnail", "get-optimized-media"].includes(action)
-      ? 420000
-      : 180000;
+    // Cada fragmento de descarga es pequeño; si el puente no responde, se
+    // informa el problema en un plazo acotado. Las subidas conservan un margen
+    // mayor porque pueden necesitar más tiempo según la conexión.
+    const mediaReadActions = ["get-media", "get-media-info", "get-media-chunk", "get-thumbnail", "get-optimized-media"];
+    const longTransferActions = ["save-memory", "save-optimized-media", "begin-memory-upload", "upload-memory-chunk", "get-memory-upload-status", "commit-memory-upload"];
+    const requestTimeout = mediaReadActions.includes(action)
+      ? 90000
+      : longTransferActions.includes(action) ? 240000 : 180000;
     const timeout = setTimeout(() => {
 
       driveBridgePending.delete(requestId);
@@ -748,6 +769,33 @@ elements.uploadSectionToggle?.addEventListener("click", () => {
 let uploadFriendlyMessageTimer = null;
 let uploadInteractionSnapshot = null;
 
+function setUploadDurationNotice(entries = []) {
+  const notice = elements.uploadDurationNotice;
+  if (!notice) return;
+  const files = (entries || []).filter((entry) => entry?.file instanceof Blob);
+  if (!files.length) {
+    notice.textContent = "";
+    notice.hidden = true;
+    return;
+  }
+  const totalBytes = files.reduce((sum, entry) => sum + entry.file.size, 0);
+  const largeFiles = files.filter((entry) => entry.file.size >= 20 * 1024 * 1024);
+  const messages = [];
+  if (largeFiles.length) {
+    const largest = largeFiles.reduce((current, entry) => entry.file.size > current.file.size ? entry : current);
+    messages.push(largeFiles.length === 1
+      ? `«${largest.fileName || largest.file.name}» pesa ${formatBytes(largest.file.size)}. Lo enviaremos por partes; puede demorar un poco más.`
+      : `Hay ${largeFiles.length} archivos de gran tamaño. Los enviaremos por partes y puede llevar un rato.`);
+  }
+  if (files.length > 5) {
+    messages.push(`Son ${files.length} archivos. Los vamos a guardar uno por uno para cuidar la conexión.`);
+  } else if (totalBytes >= 50 * 1024 * 1024 && !largeFiles.length) {
+    messages.push(`En conjunto ocupan ${formatBytes(totalBytes)}. La carga puede demorar un poco más de lo habitual.`);
+  }
+  notice.textContent = messages.join(" ");
+  notice.hidden = messages.length === 0;
+}
+
 function startUploadFriendlyMessages() {
   stopUploadFriendlyMessages();
 
@@ -891,6 +939,41 @@ function beginGlobalLoading(message = "Procesando…", {
     document.documentElement.classList.remove("is-global-loading");
     document.body.classList.remove("is-global-loading");
     window.scrollTo(0, snapshot?.scrollY || 0);
+  };
+}
+
+// Muestra temporalmente el indicador de carga dentro de un bloqueo global ya
+// existente (por ejemplo, mientras se edita un recuerdo). Evita incrementar
+// globalLoadingCount y dejar el formulario original oculto al liberar el token.
+function beginTemporaryGlobalLoading(message = "Procesando…") {
+  if (globalLoadingCount <= 0) return beginGlobalLoading(message);
+
+  const overlay = elements.globalLoadingOverlay;
+  const snapshot = {
+    message: elements.globalLoadingMessage?.textContent || "",
+    basicHidden: elements.globalLoadingBasic?.hidden ?? false,
+    contentHidden: elements.globalLoadingContent?.hidden ?? true,
+    editorMode: overlay?.classList.contains("is-editor-mode") || false,
+    captureMode: overlay?.classList.contains("is-capture-mode") || false,
+  };
+  let released = false;
+
+  if (elements.globalLoadingMessage) elements.globalLoadingMessage.textContent = message;
+  if (elements.globalLoadingBasic) elements.globalLoadingBasic.hidden = false;
+  if (elements.globalLoadingContent) elements.globalLoadingContent.hidden = true;
+  overlay?.classList.remove("is-editor-mode", "is-capture-mode");
+
+  return () => {
+    if (released) return;
+    released = true;
+    // Si la operación externa ya cerró el bloqueo mientras tanto, no volver a
+    // mostrar su formulario ni alterar el estado de la página desbloqueada.
+    if (globalLoadingCount <= 0 || !globalLoadingSnapshot) return;
+    if (elements.globalLoadingMessage) elements.globalLoadingMessage.textContent = snapshot.message;
+    if (elements.globalLoadingBasic) elements.globalLoadingBasic.hidden = snapshot.basicHidden;
+    if (elements.globalLoadingContent) elements.globalLoadingContent.hidden = snapshot.contentHidden;
+    overlay?.classList.toggle("is-editor-mode", snapshot.editorMode);
+    overlay?.classList.toggle("is-capture-mode", snapshot.captureMode);
   };
 }
 
@@ -1065,13 +1148,12 @@ function startEstimatedUploadProgress(start, end) {
   return () => window.clearInterval(timer);
 }
 
-function fileToBase64(file, onProgress = null) {
+function fileToBase64(file, onProgress = null, maxBytes = DIRECT_UPLOAD_MAX_BYTES) {
 
-  if (file.size > MAX_FILE_BYTES) {
-
+  if (file.size > maxBytes) {
     const currentSize = formatBytesForMessage(file.size);
-    throw new Error(`El archivo «${file.name}»${currentSize ? ` pesa ${currentSize} y` : ""} supera el límite de 50 MB por archivo. Elegí una versión más liviana o comprimila e intentá nuevamente.`);
-
+    const maxSize = formatBytesForMessage(maxBytes);
+    throw new Error(`El archivo «${file.name}»${currentSize ? ` pesa ${currentSize}` : ""} y supera el tamaño permitido para un envío directo (${maxSize}). La aplicación debe transferirlo por partes.`);
   }
 
   return new Promise((resolve, reject) => {
@@ -1105,6 +1187,495 @@ function fileToBase64(file, onProgress = null) {
 
 }
 
+
+
+async function uploadMemoryFileWithProgress(file, payload, progressStart, progressEnd, label) {
+  if (!file || !(file instanceof Blob)) throw new Error("No se pudo leer el archivo seleccionado.");
+  if (file.size <= 0) throw new Error(`El archivo «${file.name || "seleccionado"}» está vacío.`);
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error(`El archivo «${file.name}» pesa ${formatBytesForMessage(file.size)} y supera el límite de 200 MB por archivo.`);
+  }
+
+  const fileName = String(payload.fileName || file.name || "archivo");
+  const mimeType = String(file.type || "application/octet-stream");
+  const segmentSize = Math.max(1, progressEnd - progressStart);
+  const filePayload = { name: fileName, mimeType, size: file.size };
+
+  // Los archivos pequeños siguen usando el envío directo; los mayores de 5 MB
+  // pasan al protocolo reanudable para no mandar Base64 grande en una llamada.
+  if (file.size <= DIRECT_UPLOAD_MAX_BYTES) {
+    const base64 = await fileToBase64(file, (fraction) => {
+      updateUploadProgress(
+        progressStart + fraction * segmentSize * 0.34,
+        `Preparando ${label}: ${fileName}`,
+      );
+    }, DIRECT_UPLOAD_MAX_BYTES);
+
+    updateUploadProgress(progressStart + segmentSize * 0.36, `Enviando ${label} a Google Drive: ${fileName}`);
+    const stopEstimated = startEstimatedUploadProgress(
+      progressStart + segmentSize * 0.36,
+      progressStart + segmentSize * 0.88,
+    );
+    try {
+      const saved = await callDriveBridge("save-memory", {
+        ...payload,
+        file: { ...filePayload, base64 },
+      });
+      updateUploadProgress(progressEnd, `${label} guardado en Google Drive.`);
+      return saved;
+    } finally {
+      stopEstimated();
+    }
+  }
+
+  const totalChunks = Math.ceil(file.size / RESUMABLE_CHUNK_BYTES);
+  updateUploadProgress(progressStart, `Preparando la transferencia de ${label}: ${fileName}`);
+  let session = await callDriveBridge("begin-memory-upload", {
+    id: payload.id,
+    idempotencyKey: payload.idempotencyKey,
+    folderId: payload.folderId || "",
+    fileName,
+    mimeType,
+    size: file.size,
+    isEdit: payload.isEdit === true,
+  });
+  if (session.alreadySaved && session.memory) {
+    updateUploadProgress(progressEnd, `${label} ya estaba guardado. Recuperamos su confirmación.`);
+    return session.memory;
+  }
+  if (!session.uploadId) throw new Error("Google Drive no devolvió una sesión válida para transferir el archivo.");
+
+  let offset = Number(session.nextByte || 0);
+  let retryCount = 0;
+  while (offset < file.size) {
+    const chunkEndExclusive = Math.min(file.size, offset + RESUMABLE_CHUNK_BYTES);
+    const chunk = file.slice(offset, chunkEndExclusive);
+    const chunkBase64 = await fileToBase64(chunk, (fraction) => {
+      const preparedBytes = offset + fraction * chunk.size;
+      const preparedFraction = Math.max(0, Math.min(0.06, (preparedBytes - offset) / file.size * 0.06));
+      const acknowledgedFraction = offset / file.size;
+      updateUploadProgress(
+        progressStart + segmentSize * Math.min(0.98, acknowledgedFraction + preparedFraction),
+        `Preparando fragmento ${Math.floor(offset / RESUMABLE_CHUNK_BYTES) + 1} de ${totalChunks}: ${fileName}`,
+      );
+    }, RESUMABLE_CHUNK_BYTES);
+
+    updateUploadProgress(
+      progressStart + segmentSize * (offset / file.size),
+      `Enviando fragmento ${Math.floor(offset / RESUMABLE_CHUNK_BYTES) + 1} de ${totalChunks}: ${fileName}`,
+    );
+
+    let result;
+    try {
+      result = await callDriveBridge("upload-memory-chunk", {
+        uploadId: session.uploadId,
+        start: offset,
+        end: chunkEndExclusive - 1,
+        totalBytes: file.size,
+        base64: chunkBase64,
+      });
+    } catch (uploadError) {
+      // Si la confirmación se perdió, consultamos a Drive antes de repetir el
+      // fragmento. Nunca suponemos que la parte anterior no llegó.
+      const status = await callDriveBridge("get-memory-upload-status", {
+        uploadId: session.uploadId,
+        totalBytes: file.size,
+      });
+      if (status.complete) {
+        offset = file.size;
+        result = status;
+      } else {
+        const confirmedOffset = Number(status.nextByte || 0);
+        if (confirmedOffset === offset) {
+          retryCount += 1;
+          if (retryCount > 3) throw uploadError;
+          continue;
+        }
+        offset = confirmedOffset;
+        retryCount = 0;
+        updateUploadProgress(
+          progressStart + segmentSize * (offset / file.size),
+          `Retomando la transferencia de ${fileName} desde el último fragmento confirmado...`,
+        );
+        continue;
+      }
+    }
+
+    if (result?.complete) {
+      offset = file.size;
+      break;
+    }
+    const nextOffset = Number(result?.nextByte);
+    if (!Number.isFinite(nextOffset) || nextOffset <= offset) {
+      const status = await callDriveBridge("get-memory-upload-status", { uploadId: session.uploadId, totalBytes: file.size });
+      if (status.complete) {
+        offset = file.size;
+        break;
+      }
+      const confirmedOffset = Number(status.nextByte || 0);
+      if (confirmedOffset <= offset) {
+        retryCount += 1;
+        if (retryCount > 3) throw new Error(`Google Drive no confirmó el avance de ${fileName}. Revisá tu conexión y reintentá el archivo.`);
+      } else {
+        offset = confirmedOffset;
+        retryCount = 0;
+      }
+      continue;
+    }
+    offset = Math.min(file.size, nextOffset);
+    retryCount = 0;
+    updateUploadProgress(
+      progressStart + segmentSize * (offset / file.size),
+      `Transferidos ${formatBytes(offset)} de ${formatBytes(file.size)}: ${fileName}`,
+    );
+  }
+
+  updateUploadProgress(progressStart + segmentSize * 0.96, `Finalizando y registrando ${label}: ${fileName}`);
+  const committed = await callDriveBridge("commit-memory-upload", {
+    uploadId: session.uploadId,
+    id: payload.id,
+    idempotencyKey: payload.idempotencyKey,
+    folderId: payload.folderId || "",
+    description: payload.description || "",
+    generalDescription: payload.generalDescription === undefined ? "" : payload.generalDescription,
+    memoryDate: payload.memoryDate || "",
+    isEdit: payload.isEdit === true,
+    isFavorite: payload.isFavorite,
+  });
+  updateUploadProgress(progressEnd, `${label} guardado en Google Drive.`);
+  return committed;
+}
+
+function isCropablePhoto(file) {
+  if (!file || getSelectedPreviewKind(file) !== "image") return false;
+  const name = String(file.name || "").toLowerCase();
+  const type = String(file.type || "").toLowerCase();
+  return !name.endsWith(".gif") && type !== "image/gif";
+}
+
+let activePhotoCrop = null;
+let photoCropDrag = null;
+let photoCropResizeObserver = null;
+let videoViewerRequestNumber = 0;
+const driveMediaDownloadPromises = new Map();
+
+function getCropStagePoint(event) {
+  const rect = elements.photoCropStage.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+function renderPhotoCropSelection() {
+  if (!activePhotoCrop || !elements.photoCropSelection) return;
+  const crop = activePhotoCrop.crop;
+  Object.assign(elements.photoCropSelection.style, {
+    left: `${crop.x}px`,
+    top: `${crop.y}px`,
+    width: `${crop.width}px`,
+    height: `${crop.height}px`,
+  });
+}
+
+function layoutPhotoCropImage(resetCrop = false) {
+  if (!activePhotoCrop || !elements.photoCropStage || !elements.photoCropImage?.naturalWidth) return;
+  const stage = elements.photoCropStage;
+  const stageWidth = stage.clientWidth;
+  const stageHeight = stage.clientHeight;
+  if (!stageWidth || !stageHeight) return;
+  const oldBounds = activePhotoCrop.imageBounds;
+  const oldCrop = activePhotoCrop.crop;
+  const scale = Math.min(stageWidth / elements.photoCropImage.naturalWidth, stageHeight / elements.photoCropImage.naturalHeight);
+  const width = elements.photoCropImage.naturalWidth * scale;
+  const height = elements.photoCropImage.naturalHeight * scale;
+  const left = (stageWidth - width) / 2;
+  const top = (stageHeight - height) / 2;
+  Object.assign(elements.photoCropImage.style, {
+    width: `${width}px`, height: `${height}px`, left: `${left}px`, top: `${top}px`,
+  });
+  activePhotoCrop.imageBounds = { left, top, width, height };
+  if (resetCrop || !oldCrop || !oldBounds) {
+    activePhotoCrop.crop = {
+      x: left + width * 0.08,
+      y: top + height * 0.08,
+      width: width * 0.84,
+      height: height * 0.84,
+    };
+  } else {
+    const normalized = {
+      x: (oldCrop.x - oldBounds.left) / oldBounds.width,
+      y: (oldCrop.y - oldBounds.top) / oldBounds.height,
+      width: oldCrop.width / oldBounds.width,
+      height: oldCrop.height / oldBounds.height,
+    };
+    activePhotoCrop.crop = {
+      x: left + normalized.x * width,
+      y: top + normalized.y * height,
+      width: normalized.width * width,
+      height: normalized.height * height,
+    };
+  }
+  renderPhotoCropSelection();
+}
+
+function beginPhotoCrop(sourceBlob, sourceName, target = {}) {
+  return new Promise((resolve, reject) => {
+    const sourceUrl = URL.createObjectURL(sourceBlob);
+    activePhotoCrop = {
+      sourceBlob,
+      sourceName,
+      sourceUrl,
+      target,
+      imageBounds: null,
+      crop: null,
+      resolve,
+      reject,
+    };
+    elements.photoCropImage.onload = () => {
+      if (!activePhotoCrop) return;
+      if (!elements.photoCropDialog.open) elements.photoCropDialog.showModal();
+      requestAnimationFrame(() => {
+        if (!activePhotoCrop) return;
+        layoutPhotoCropImage(true);
+        if (photoCropResizeObserver) photoCropResizeObserver.disconnect();
+        photoCropResizeObserver = new ResizeObserver(() => layoutPhotoCropImage(false));
+        photoCropResizeObserver.observe(elements.photoCropStage);
+      });
+    };
+    elements.photoCropImage.onerror = () => {
+      URL.revokeObjectURL(sourceUrl);
+      activePhotoCrop = null;
+      reject(new Error("El navegador no pudo abrir esta fotografía para recortarla. Probá con una copia JPG, PNG o WebP."));
+    };
+    elements.photoCropImage.src = sourceUrl;
+  });
+}
+
+function closePhotoCropDialog(result = null, error = null) {
+  if (!activePhotoCrop) return;
+  const session = activePhotoCrop;
+  activePhotoCrop = null;
+  photoCropDrag = null;
+  photoCropResizeObserver?.disconnect();
+  photoCropResizeObserver = null;
+  elements.photoCropImage.onload = null;
+  elements.photoCropImage.onerror = null;
+  elements.photoCropImage.removeAttribute("src");
+  if (elements.photoCropDialog.open) elements.photoCropDialog.close();
+  URL.revokeObjectURL(session.sourceUrl);
+  if (error) session.reject(error);
+  else session.resolve(result);
+}
+
+function clampPhotoCrop() {
+  if (!activePhotoCrop?.imageBounds) return;
+  const b = activePhotoCrop.imageBounds;
+  const c = activePhotoCrop.crop;
+  const minSize = Math.min(36, b.width * 0.12, b.height * 0.12);
+  c.width = Math.max(minSize, Math.min(c.width, b.width));
+  c.height = Math.max(minSize, Math.min(c.height, b.height));
+  c.x = Math.max(b.left, Math.min(c.x, b.left + b.width - c.width));
+  c.y = Math.max(b.top, Math.min(c.y, b.top + b.height - c.height));
+}
+
+function onPhotoCropPointerDown(event) {
+  if (!activePhotoCrop || !(event.target instanceof HTMLElement)) return;
+  const selection = elements.photoCropSelection;
+  if (!selection.contains(event.target)) return;
+  event.preventDefault();
+  const point = getCropStagePoint(event);
+  const handle = event.target.closest("[data-crop-handle]")?.dataset.cropHandle || "move";
+  photoCropDrag = {
+    pointerId: event.pointerId,
+    handle,
+    startX: point.x,
+    startY: point.y,
+    initial: { ...activePhotoCrop.crop },
+  };
+  selection.setPointerCapture?.(event.pointerId);
+  selection.classList.add("is-dragging");
+}
+
+function onPhotoCropPointerMove(event) {
+  if (!photoCropDrag || !activePhotoCrop || event.pointerId !== photoCropDrag.pointerId) return;
+  event.preventDefault();
+  const point = getCropStagePoint(event);
+  const dx = point.x - photoCropDrag.startX;
+  const dy = point.y - photoCropDrag.startY;
+  const initial = photoCropDrag.initial;
+  const crop = activePhotoCrop.crop;
+  const handle = photoCropDrag.handle;
+  if (handle === "move") {
+    crop.x = initial.x + dx;
+    crop.y = initial.y + dy;
+  } else {
+    if (handle.includes("w")) { crop.x = initial.x + dx; crop.width = initial.width - dx; }
+    if (handle.includes("e")) { crop.width = initial.width + dx; }
+    if (handle.includes("n")) { crop.y = initial.y + dy; crop.height = initial.height - dy; }
+    if (handle.includes("s")) { crop.height = initial.height + dy; }
+  }
+  clampPhotoCrop();
+  renderPhotoCropSelection();
+}
+
+function onPhotoCropPointerUp(event) {
+  if (!photoCropDrag || event.pointerId !== photoCropDrag.pointerId) return;
+  photoCropDrag = null;
+  elements.photoCropSelection.classList.remove("is-dragging");
+}
+
+function resetPhotoCrop() {
+  layoutPhotoCropImage(true);
+}
+
+async function applyPhotoCrop() {
+  if (!activePhotoCrop || !activePhotoCrop.imageBounds) return;
+  const session = activePhotoCrop;
+  const bounds = session.imageBounds;
+  const crop = session.crop;
+  const image = elements.photoCropImage;
+  const sx = Math.max(0, (crop.x - bounds.left) / bounds.width * image.naturalWidth);
+  const sy = Math.max(0, (crop.y - bounds.top) / bounds.height * image.naturalHeight);
+  const sw = Math.min(image.naturalWidth - sx, crop.width / bounds.width * image.naturalWidth);
+  const sh = Math.min(image.naturalHeight - sy, crop.height / bounds.height * image.naturalHeight);
+  if (sw < 2 || sh < 2) {
+    setMessage(elements.formMessage, "El área seleccionada es demasiado pequeña. Ampliá el marco e intentá nuevamente.", "error");
+    return;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(sw));
+  canvas.height = Math.max(1, Math.round(sh));
+  const type = String(session.sourceBlob.type || "image/jpeg").toLowerCase();
+  const outputType = ["image/jpeg", "image/png", "image/webp"].includes(type) ? type : "image/jpeg";
+  const context = canvas.getContext("2d", { alpha: outputType !== "image/jpeg" });
+  if (!context) {
+    closePhotoCropDialog(null, new Error("El navegador no pudo preparar el recorte. Probá con otra fotografía."));
+    return;
+  }
+  if (outputType === "image/jpeg") {
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  context.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  elements.photoCropApply.disabled = true;
+  elements.photoCropApply.textContent = "Preparando…";
+  try {
+    const blob = await canvasToBlob(canvas, outputType, 0.94);
+    const outputName = session.sourceName.replace(/\.[^.]+$/, "") + (outputType === "image/png" ? ".png" : outputType === "image/webp" ? ".webp" : ".jpg");
+    const file = new File([blob], outputName, { type: outputType, lastModified: Date.now() });
+    closePhotoCropDialog({ file, target: session.target });
+  } catch (error) {
+    closePhotoCropDialog(null, error);
+  } finally {
+    elements.photoCropApply.disabled = false;
+    elements.photoCropApply.textContent = "Aplicar recorte";
+  }
+}
+
+function applyCroppedFileToSelection(entry, croppedFile) {
+  if (!entry || !croppedFile) return;
+  releaseSelectedFilePreview(entry);
+  entry.file = croppedFile;
+  entry.fileName = croppedFile.name;
+  entry.previewUrl = URL.createObjectURL(croppedFile);
+  entry.uploadMemoryId = createId();
+  entry.uploadIdempotencyKey = createId();
+  entry.uploadStatus = "pending";
+  entry.uploadError = "";
+  entry.uploadWarning = "";
+  entry.uploadMetadata = null;
+  entry.exifDatePromise = isJpegImage(croppedFile) ? readJpegExifDate(croppedFile) : Promise.resolve("");
+  updateSelectedFiles();
+  void updateMemoryDateSuggestion();
+}
+
+async function cropSelectedPhoto(entryId) {
+  const entry = state.selectedFiles.find((item) => item.id === entryId);
+  if (!entry || !isCropablePhoto(entry.file) || ["uploading", "optimizing", "uploaded"].includes(entry.uploadStatus)) return;
+  try {
+    const result = await beginPhotoCrop(entry.file, selectedFileName(entry), { type: "selected", entryId });
+    if (result?.file) applyCroppedFileToSelection(entry, result.file);
+  } catch (error) {
+    setMessage(elements.formMessage, getFriendlyErrorMessage(error, { action: "crop-image", fileName: entry.fileName }), "error");
+  }
+}
+
+async function cropExistingPhoto() {
+  const memory = state.editingMemory;
+  if (!memory?.driveFileId || memory.mediaType !== "image") return;
+  let stopLoading = null;
+  try {
+    stopLoading = beginTemporaryGlobalLoading("Buscando la fotografía original para recortar…");
+    const blob = await getOriginalBlobForMemory(memory, (ratio, downloaded, total, chunkIndex, totalChunks, source) => {
+      if (!elements.globalLoadingMessage) return;
+      if (source === "cache") {
+        elements.globalLoadingMessage.textContent = "Fotografía recuperada. Preparando el recorte…";
+        return;
+      }
+      const percent = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+      const amount = `${formatBytes(downloaded)} de ${formatBytes(total)}`;
+      elements.globalLoadingMessage.textContent = totalChunks > 1
+        ? `Recuperando la fotografía original… ${percent}% (${amount})`
+        : `Preparando la fotografía original… ${percent}%`;
+    });
+    if (!blob || blob.size <= 0) {
+      throw new Error("No se pudo recuperar el contenido de la fotografía. Volvé a intentarlo.");
+    }
+    const mimeType = String(blob.type || memory.fileType || "").toLowerCase();
+    if (!mimeType.startsWith("image/") || mimeType === "image/gif") {
+      throw new Error("Esta imagen no se puede recortar desde el navegador. Probá con una fotografía JPG, PNG o WebP.");
+    }
+    const name = memory.fileName || "fotografia.jpg";
+    stopLoading?.();
+    stopLoading = null;
+    const cropped = await beginPhotoCrop(blob, name, { type: "existing", memoryId: memory.id });
+    if (cropped?.file) {
+      const entry = {
+        id: createId(),
+        file: cropped.file,
+        fileName: cropped.file.name,
+        description: "",
+        previewUrl: URL.createObjectURL(cropped.file),
+        uploadMemoryId: memory.id,
+        uploadIdempotencyKey: createId(),
+        uploadStatus: "pending",
+        uploadError: "",
+        uploadWarning: "",
+        uploadMetadata: null,
+        replacesMemoryId: memory.id,
+        exifDatePromise: isJpegImage(cropped.file) ? readJpegExifDate(cropped.file) : Promise.resolve(""),
+      };
+      releaseAllSelectedFilePreviews();
+      state.selectedFiles = [entry];
+      updateSelectedFiles();
+      setMessage(elements.formMessage, "Recorte preparado. Al guardar los cambios, la fotografía se reemplazará por esta versión recortada.", "success");
+    }
+  } catch (error) {
+    setMessage(elements.formMessage, getFriendlyErrorMessage(error, { action: "crop-image", fileName: memory.fileName }), "error");
+  } finally {
+    stopLoading?.();
+  }
+}
+
+function initializePhotoCropperEvents() {
+  elements.photoCropStage?.addEventListener("pointerdown", onPhotoCropPointerDown);
+  elements.photoCropStage?.addEventListener("pointermove", onPhotoCropPointerMove);
+  elements.photoCropStage?.addEventListener("pointerup", onPhotoCropPointerUp);
+  elements.photoCropStage?.addEventListener("pointercancel", onPhotoCropPointerUp);
+  elements.photoCropCancel?.addEventListener("click", () => closePhotoCropDialog(null));
+  elements.photoCropClose?.addEventListener("click", () => closePhotoCropDialog(null));
+  elements.photoCropReset?.addEventListener("click", resetPhotoCrop);
+  elements.photoCropApply?.addEventListener("click", () => { void applyPhotoCrop(); });
+  elements.photoCropDialog?.addEventListener("cancel", (event) => { event.preventDefault(); closePhotoCropDialog(null); });
+  elements.photoCropDialog?.addEventListener("click", (event) => {
+    if (event.target === elements.photoCropDialog) closePhotoCropDialog(null);
+  });
+  elements.existingPhotoCropButton?.addEventListener("click", () => { void cropExistingPhoto(); });
+  elements.existingPhotoCropResultButton?.addEventListener("click", () => {
+    const entry = state.selectedFiles.find((item) => item.replacesMemoryId === state.editingMemory?.id);
+    if (entry) void cropSelectedPhoto(entry.id);
+  });
+}
+
+initializePhotoCropperEvents();
 
 function canvasToBlob(canvas, mimeType, quality) {
   return new Promise((resolve, reject) => {
@@ -1205,7 +1776,7 @@ async function uploadOptimizedImage(memoryId, optimized, sourceDriveFileId = "")
   if (!expectedSourceId) throw new Error("No se pudo identificar la fotografía original para asociar su versión optimizada.");
 
   const optimizedFile = new File([optimized.blob], optimized.fileName, { type: optimized.mimeType });
-  const base64 = await fileToBase64(optimizedFile);
+  const base64 = await fileToBase64(optimizedFile, null, MAX_OPTIMIZED_IMAGE_BYTES);
   const saved = await callDriveBridge("save-optimized-media", {
     id: memoryId,
     sourceDriveFileId: expectedSourceId,
@@ -1387,8 +1958,15 @@ function getFriendlyErrorMessage(error, context = {}) {
     return "No pudimos completar la operación. Revisá tu conexión e intentá nuevamente.";
   }
 
-  if (/is not a function|operación desconocida|unknown action/i.test(raw)) {
+  if (/runner\.api[A-Za-z0-9_]* is not a function|operación desconocida|unknown action|no matching function/i.test(raw)) {
     return "La versión publicada de Google Apps Script no reconoce esta operación. Comprobá que Code.gs y Bridge.html estén actualizados en el mismo proyecto y que hayas publicado una nueva versión de la implementación. La URL del proyecto no debería cambiar.";
+  }
+
+  // Un TypeError interno del servidor no implica necesariamente que el
+  // despliegue esté desactualizado. Este mensaje evita dar una instrucción
+  // incorrecta cuando falla el manejo de un objeto devuelto por Drive.
+  if (/getContentType is not a function|TypeError/i.test(raw)) {
+    return "No pudimos preparar la versión optimizada de esta fotografía por un error interno. El archivo original se conserva sin cambios; podés seguir usando el recuerdo y volver a intentar más tarde.";
   }
 
   if (/storagequotaexceeded|insufficient storage|not enough space|sin espacio suficiente|almacenamiento.*lleno|cuota de almacenamiento/i.test(lower)) {
@@ -1468,15 +2046,23 @@ function getFriendlyErrorMessage(error, context = {}) {
     return "La sesión ya no se pudo validar. Cerrá sesión, volvé a ingresar con tu cuenta autorizada e intentá nuevamente.";
   }
 
-  if (/supera el límite de 50 mb|supera.*50 mb|archivo.*demasiado grande|file too large|payload too large|request entity too large/i.test(lower) || status === 413) {
-    return `${fileLabel} ${sizeLabel ? `(${sizeLabel}) ` : ""}es demasiado grande para subirlo. Elegí un archivo más liviano o comprimilo e intentá nuevamente. El límite indicado por la aplicación es de 50 MB por archivo.`;
+  if (/supera el límite de 200 mb|supera.*200 mb|archivo.*demasiado grande|file too large|payload too large|request entity too large/i.test(lower) || status === 413) {
+    return `${fileLabel} ${sizeLabel ? `(${sizeLabel}) ` : ""}supera el límite de 200 MB por archivo. Elegí una versión más liviana o comprimila e intentá nuevamente.`;
+  }
+
+  if (/sesión de carga.*(venció|vencio)|resumable.*(expired|expired)|upload session.*expired/i.test(lower) || [404, 410].includes(status)) {
+    return `La sesión de transferencia de ${fileLabel} venció o dejó de estar disponible. No se confirmó el archivo completo; usá «Reintentar este archivo» para iniciar una sesión nueva.`;
+  }
+
+  if (["begin-memory-upload", "upload-memory-chunk", "get-memory-upload-status", "commit-memory-upload"].includes(action) && status === 400) {
+    return `Google Drive no aceptó una parte de la transferencia de ${fileLabel}. El archivo no se marcará como guardado hasta que se confirme completo. Comprobá la conexión y reintentá ese archivo.`;
   }
 
   // En subidas grandes, HTTP 400 puede indicar que Apps Script rechazó la
   // solicitud completa durante el transporte. Se presenta como posibilidad,
   // no como diagnóstico seguro, porque HTTP 400 también puede tener otras causas.
-  if (action === "save-memory" && status === 400 && fileSize >= 25 * 1024 * 1024) {
-    return `Google rechazó la transferencia de ${fileLabel}${sizeLabel ? ` (${sizeLabel})` : ""}. Por su tamaño, es posible que la solicitud haya superado el límite de transferencia de Apps Script, aunque el archivo original sea menor de 50 MB. Probá con un archivo más liviano o comprimilo; como referencia de prueba, intentá con uno de 20 a 25 MB o menos. Después podés usar «Reintentar este archivo».`;
+  if (action === "save-memory" && status === 400 && fileSize >= 20 * 1024 * 1024) {
+    return `Google rechazó una parte de la transferencia de ${fileLabel}${sizeLabel ? ` (${sizeLabel})` : ""}. La aplicación envía los archivos grandes por fragmentos, pero Drive no confirmó esta parte. No se marcará como guardado; usá «Reintentar este archivo» para consultar el avance y continuar sin duplicarlo.`;
   }
 
   if (["save-folder", "update-folder"].includes(action) && status === 400 && fileSize >= 4 * 1024 * 1024) {
@@ -1856,6 +2442,111 @@ async function dataUrlToBlob(dataUrl) {
   return response.blob();
 }
 
+function decodeBase64ToBytes(base64) {
+  const binary = atob(String(base64 || ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+async function downloadMemoryBlobFromDrive(memory, onProgress = null) {
+  const fileId = String(memory?.driveFileId || "");
+  if (!fileId) throw new Error("No encontramos el archivo original de este recuerdo.");
+
+  const pending = driveMediaDownloadPromises.get(fileId);
+  if (pending) return pending;
+
+  const promise = (async () => {
+    onProgress?.(0, 0, 0, 0, 0, "connecting");
+    const metadata = await callDriveBridge("get-media-info", { fileId });
+    const totalBytes = Number(metadata?.size || 0);
+    const mimeType = String(metadata?.mimeType || memory.fileType || "application/octet-stream");
+    const fileName = String(metadata?.fileName || memory.fileName || "archivo");
+
+    if (!Number.isSafeInteger(totalBytes) || totalBytes <= 0) {
+      throw new Error(`Google Drive no devolvió un tamaño válido para «${fileName}».`);
+    }
+    if (totalBytes > MAX_FILE_BYTES) {
+      throw new Error(`«${fileName}» pesa ${formatBytes(totalBytes)} y supera el límite de 200 MB que maneja Nuestros recuerdos.`);
+    }
+    const plannedChunks = totalBytes <= DIRECT_MEDIA_DOWNLOAD_MAX_BYTES
+      ? 1
+      : Math.ceil(totalBytes / MEDIA_DOWNLOAD_CHUNK_BYTES);
+    onProgress?.(0, 0, totalBytes, 0, plannedChunks, "drive");
+
+    if (totalBytes <= DIRECT_MEDIA_DOWNLOAD_MAX_BYTES) {
+      const media = await callDriveBridge("get-media", { fileId });
+      const blob = await dataUrlToBlob(media?.dataUrl);
+      if (blob.size !== totalBytes) {
+        throw new Error(`La descarga de «${fileName}» llegó incompleta. Volvé a intentarlo.`);
+      }
+      onProgress?.(1, totalBytes, totalBytes, 1, 1, "drive");
+      return blob;
+    }
+
+    const chunks = [];
+    let downloadedBytes = 0;
+    let chunkIndex = 0;
+    const totalChunks = Math.ceil(totalBytes / MEDIA_DOWNLOAD_CHUNK_BYTES);
+
+    while (downloadedBytes < totalBytes) {
+      const start = downloadedBytes;
+      const endExclusive = Math.min(totalBytes, start + MEDIA_DOWNLOAD_CHUNK_BYTES);
+      let result = null;
+      let lastError = null;
+
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          result = await callDriveBridge("get-media-chunk", {
+            fileId,
+            start,
+            end: endExclusive - 1,
+            totalBytes,
+          });
+          break;
+        } catch (error) {
+          lastError = error;
+          if (attempt < 3) {
+            await new Promise((resolve) => window.setTimeout(resolve, 350 * attempt));
+          }
+        }
+      }
+
+      if (!result?.base64) {
+        throw lastError || new Error(`No pudimos recuperar la parte ${chunkIndex + 1} de «${fileName}».`);
+      }
+
+      const bytes = decodeBase64ToBytes(result.base64);
+      const expectedBytes = endExclusive - start;
+      if (bytes.byteLength !== expectedBytes || Number(result.start) !== start) {
+        throw new Error(`La parte ${chunkIndex + 1} de «${fileName}» llegó incompleta. Volvé a intentar la descarga.`);
+      }
+
+      chunks.push(bytes);
+      downloadedBytes += bytes.byteLength;
+      chunkIndex += 1;
+      onProgress?.(downloadedBytes / totalBytes, downloadedBytes, totalBytes, chunkIndex, totalChunks, "drive");
+    }
+
+    const blob = new Blob(chunks, { type: mimeType });
+    if (blob.size !== totalBytes) {
+      throw new Error(`La descarga de «${fileName}» quedó incompleta. No se utilizará el archivo dañado.`);
+    }
+    return blob;
+  })();
+
+  driveMediaDownloadPromises.set(fileId, promise);
+  try {
+    return await promise;
+  } finally {
+    if (driveMediaDownloadPromises.get(fileId) === promise) {
+      driveMediaDownloadPromises.delete(fileId);
+    }
+  }
+}
+
 function getThumbnailCacheKey(memory) {
   return `thumbnail:${memory.driveFileId}`;
 }
@@ -1990,6 +2681,9 @@ function getSelectedPreviewKind(file) {
 
 function updateExistingFileNameEditor() {
   const memory = state.editingMemory;
+  const croppedReplacement = state.isEditing && memory?.id
+    ? state.selectedFiles.find((entry) => entry.replacesMemoryId === memory.id && entry.previewUrl)
+    : null;
   const showEditor = Boolean(
     state.isEditing &&
     memory?.driveFileId &&
@@ -2006,6 +2700,21 @@ function updateExistingFileNameEditor() {
   if (showEditor) {
     const parts = splitFileName(memory.fileName || "");
     elements.existingFileExtension.textContent = parts.extension;
+  }
+  if (elements.existingPhotoCropButton) {
+    const canCropExisting = Boolean(showEditor && memory?.mediaType === "image" && !/\.gif$/i.test(memory.fileName || ""));
+    elements.existingPhotoCropButton.hidden = !canCropExisting;
+  }
+  if (elements.existingPhotoCropResult) {
+    elements.existingPhotoCropResult.hidden = !croppedReplacement;
+    if (croppedReplacement && elements.existingPhotoCropResultImage) {
+      elements.existingPhotoCropResultImage.src = croppedReplacement.previewUrl;
+    } else if (elements.existingPhotoCropResultImage) {
+      elements.existingPhotoCropResultImage.removeAttribute("src");
+    }
+  }
+  if (elements.existingPhotoCropResultButton) {
+    elements.existingPhotoCropResultButton.disabled = !croppedReplacement || ["preparing", "uploading", "optimizing", "uploaded"].includes(croppedReplacement.uploadStatus);
   }
 }
 
@@ -2112,6 +2821,17 @@ function updateSelectedFiles() {
       retryButton.type = "button";
       retryButton.addEventListener("click", () => { void retrySelectedFileUpload(entry.id); });
       content.append(retryButton);
+    }
+
+    if (previewKind === "image" && isCropablePhoto(entry.file)) {
+      const cropButton = makeElement("button", "button button-quiet selected-file-crop photo-crop-trigger", "");
+      cropButton.type = "button";
+      cropButton.setAttribute("aria-label", `Recortar ${selectedFileName(entry)}`);
+      cropButton.title = "Recortar fotografía antes de guardarla";
+      cropButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><path d="M8 7.5 20 19M8 16.5 20 5M14 12l6 7"></path></svg>';
+      cropButton.disabled = ["preparing", "uploading", "optimizing", "uploaded"].includes(entry.uploadStatus);
+      cropButton.addEventListener("click", () => { void cropSelectedPhoto(entry.id); });
+      content.append(cropButton);
     }
 
     const removeButton = document.createElement("button");
@@ -4625,6 +5345,7 @@ function resetForm() {
   elements.uploadFriendlyMessage && (elements.uploadFriendlyMessage.textContent = "Inmortalizando recuerdos ♥");
   elements.uploadProgressArea.hidden = true;
   elements.uploadProgressArea.classList.remove("has-error");
+  setUploadDurationNotice([]);
   updateUploadProgress(0);
   setUploadSectionExpanded(false);
 
@@ -4696,36 +5417,17 @@ async function uploadQueuedSelectedFile(entry, context, progressStart, progressE
 
   try {
     updateUploadProgress(progressStart, `Preparando archivo ${queuePosition} de ${queueTotal}: ${file.name}`);
-    const base64 = await fileToBase64(file, (fraction) => {
-      updateUploadProgress(
-        progressStart + fraction * (preparationEnd - progressStart),
-        `Preparando archivo ${queuePosition} de ${queueTotal}: ${file.name}`,
-      );
-    });
-
     entry.uploadStatus = "uploading";
     updateSelectedFiles();
-    updateUploadProgress(preparationEnd, `Enviando archivo ${queuePosition} de ${queueTotal} a Google Drive: ${file.name}`);
-    const stopEstimatedProgress = startEstimatedUploadProgress(preparationEnd, transferEnd);
-    let saved;
-    try {
-      saved = await callDriveBridge("save-memory", {
-        id: entry.uploadMemoryId,
-        idempotencyKey: entry.uploadIdempotencyKey,
-        folderId: entry.uploadMetadata.folderId,
-        description: entry.description?.trim() || "",
-        generalDescription: entry.uploadMetadata.generalDescription,
-        memoryDate: entry.uploadMetadata.memoryDate,
-        file: {
-          name: entry.fileName,
-          mimeType: file.type || "application/octet-stream",
-          base64,
-          size: file.size,
-        },
-      });
-    } finally {
-      stopEstimatedProgress();
-    }
+    const saved = await uploadMemoryFileWithProgress(file, {
+      id: entry.uploadMemoryId,
+      idempotencyKey: entry.uploadIdempotencyKey,
+      folderId: entry.uploadMetadata.folderId,
+      description: entry.description?.trim() || "",
+      generalDescription: entry.uploadMetadata.generalDescription,
+      memoryDate: entry.uploadMetadata.memoryDate,
+      fileName: entry.fileName,
+    }, progressStart, progressEnd, `archivo ${queuePosition} de ${queueTotal}`);
 
     const currentMemory = state.memories.find((item) => item.id === saved.id);
     const newMemory = {
@@ -4790,6 +5492,7 @@ async function retrySelectedFileUpload(entryId) {
   state.isSavingMemory = true;
   elements.uploadProgressArea.hidden = false;
   elements.uploadProgressArea.classList.remove("has-error");
+  setUploadDurationNotice([entry]);
   setUploadInteractionLock(true);
   startUploadFriendlyMessages();
   try {
@@ -4811,6 +5514,7 @@ async function retrySelectedFileUpload(entryId) {
     stopUploadFriendlyMessages();
     setUploadInteractionLock(false);
     elements.uploadProgressArea.hidden = true;
+    setUploadDurationNotice([]);
     state.isSavingMemory = false;
     if ((state.isEditing || state.isNewMemoryComposerOpen) && !memoryEditorOverlayRelease) {
       openMemoryEditorOverlay(state.isEditing ? "El recuerdo sigue en edición…" : "Seguimos preparando tu recuerdo…");
@@ -4848,6 +5552,7 @@ async function saveMemory(event) {
 
     elements.uploadProgressArea.hidden = false;
     elements.uploadProgressArea.classList.remove("has-error");
+    setUploadDurationNotice(state.selectedFiles);
     updateUploadProgress(3, "Preparando el guardado...");
     setUploadInteractionLock(true);
     uploadLockActive = true;
@@ -4882,30 +5587,24 @@ async function saveMemory(event) {
         payload.fileName = composeFileName(elements.existingFileName?.value, existingParts.extension);
       }
 
-      if (replacement) {
-        updateUploadProgress(5, `Preparando archivo: ${replacement.name}`);
-        payload.file = {
-          name: replacementEntry.fileName,
-          mimeType: replacement.type || "application/octet-stream",
-          base64: await fileToBase64(replacement, (fraction) => {
-            updateUploadProgress(5 + fraction * 35, `Preparando archivo: ${replacement.name}`);
-          }),
-          size: replacement.size,
-        };
-      }
-
       if (replacementEntry) {
         replacementEntry.uploadStatus = "uploading";
         updateSelectedFiles();
       }
-      updateUploadProgress(replacement ? 40 : 15,
-        replacement ? "Enviando archivo original a Google Drive..." : "Guardando cambios...");
-      const stopEstimatedProgress = startEstimatedUploadProgress(replacement ? 40 : 15, replacement ? 76 : 94);
       let saved;
-      try {
-        saved = await callDriveBridge("save-memory", payload);
-      } finally {
-        stopEstimatedProgress();
+      if (replacement) {
+        saved = await uploadMemoryFileWithProgress(replacement, {
+          ...payload,
+          fileName: replacementEntry.fileName,
+        }, 5, 76, "archivo de reemplazo");
+      } else {
+        updateUploadProgress(15, "Guardando cambios...");
+        const stopEstimatedProgress = startEstimatedUploadProgress(15, 94);
+        try {
+          saved = await callDriveBridge("save-memory", payload);
+        } finally {
+          stopEstimatedProgress();
+        }
       }
 
       if (replacement && existing.fileUrl) revokeObjectUrl(existing.fileUrl);
@@ -5048,6 +5747,7 @@ async function saveMemory(event) {
     if (elements.uploadProgressArea?.classList.contains("has-error")) {
       elements.uploadProgressArea.hidden = true;
     }
+    setUploadDurationNotice([]);
     state.isSavingMemory = false;
     if ((state.isEditing || state.isNewMemoryComposerOpen) && !memoryEditorOverlayRelease) {
       openMemoryEditorOverlay(state.isEditing
@@ -5591,24 +6291,52 @@ async function showPhotoViewerImage(url, requestNumber) {
   return true;
 }
 
-async function getOriginalBlobForMemory(memory) {
+async function getOriginalBlobForMemory(memory, onProgress = null) {
+  if (!memory?.driveFileId) throw new Error("No encontramos el archivo original de este recuerdo.");
+
+  // Los recuerdos subidos en esta misma sesión pueden conservar el File
+  // original en memoria; evita volver a descargarlo desde Drive.
+  if (memory.file instanceof Blob && memory.file.size > 0) {
+    onProgress?.(1, memory.file.size, memory.file.size, 1, 1, "cache");
+    return memory.file;
+  }
+
+  // Reutiliza primero una URL que ya esté disponible en esta sesión. Si quedó
+  // obsoleta (por ejemplo, después de liberar una URL temporal), continúa con
+  // la caché persistente o Drive en lugar de dejar la operación detenida.
   const existingUrl = memory.originalUrl || memory.fileUrl || "";
   if (existingUrl) {
-    const response = await fetch(existingUrl);
-    if (!response.ok) throw new Error("No se pudo leer la fotografía original almacenada en el navegador.");
-    return response.blob();
+    try {
+      const response = await fetch(existingUrl);
+      if (!response.ok) throw new Error(`La copia local respondió HTTP ${response.status}.`);
+      const blob = await response.blob();
+      if (blob.size > 0) {
+        onProgress?.(1, blob.size, blob.size, 1, 1, "cache");
+        return blob;
+      }
+    } catch (error) {
+      console.warn("La URL local de la fotografía ya no está disponible; se buscará otra copia.", error);
+      memory.originalUrl = "";
+    }
   }
 
-  const cachedOriginalUrl = await getCachedImageObjectUrl(`original:${memory.driveFileId}`);
-  if (cachedOriginalUrl) {
-    memory.originalUrl = cachedOriginalUrl;
-    const response = await fetch(cachedOriginalUrl);
-    if (!response.ok) throw new Error("No se pudo leer la fotografía original desde la caché local.");
-    return response.blob();
+  try {
+    const cachedOriginalUrl = await getCachedImageObjectUrl(`original:${memory.driveFileId}`);
+    if (cachedOriginalUrl) {
+      const response = await fetch(cachedOriginalUrl);
+      if (!response.ok) throw new Error(`La caché local respondió HTTP ${response.status}.`);
+      const blob = await response.blob();
+      if (blob.size > 0) {
+        memory.originalUrl = cachedOriginalUrl;
+        onProgress?.(1, blob.size, blob.size, 1, 1, "cache");
+        return blob;
+      }
+    }
+  } catch (error) {
+    console.warn("No se pudo reutilizar la fotografía desde la caché; se recuperará desde Drive.", error);
   }
 
-  const media = await callDriveBridge("get-media", { fileId: memory.driveFileId });
-  return dataUrlToBlob(media.dataUrl);
+  return downloadMemoryBlobFromDrive(memory, onProgress);
 }
 
 async function loadOriginalPhotoForCurrentViewer() {
@@ -5934,53 +6662,85 @@ function resetVideoViewer() {
   if (elements.videoViewerStatus) {
     elements.videoViewerStatus.textContent = "";
     elements.videoViewerStatus.hidden = true;
+    elements.videoViewerStatus.classList.remove("is-loading");
   }
 }
 
-function openVideoViewer(memory) {
+async function openVideoViewer(memory) {
   const dialog = elements.videoViewerDialog;
   const video = elements.videoViewerPlayer;
-  if (!dialog || !video || !memory?.fileUrl) return;
+  if (!dialog || !video || !memory?.driveFileId) return;
 
+  const requestNumber = ++videoViewerRequestNumber;
   resetVideoViewer();
   if (elements.videoViewerTitle) {
     elements.videoViewerTitle.textContent = memory.fileName || memory.description || "Reproduciendo video";
   }
-  if (elements.videoViewerStatus) elements.videoViewerStatus.hidden = true;
 
   video.controls = true;
   video.autoplay = true;
   video.muted = false;
   video.playsInline = true;
   video.preload = "auto";
-  video.src = memory.fileUrl;
-  video.load();
 
   if (!dialog.open) dialog.showModal();
 
-  // La solicitud se realiza directamente desde el clic del usuario.
-  // Si el navegador no permite Fullscreen API, el diálogo ya ocupa la pantalla.
+  // Se solicita pantalla completa durante el gesto directo del usuario.
+  // Si el navegador no lo permite, el diálogo ya ocupa toda la pantalla.
   try {
     if (typeof video.requestFullscreen === "function") {
       const fullscreenRequest = video.requestFullscreen();
-      fullscreenRequest?.catch(() => {
-        // El reproductor permanece abierto dentro del diálogo como alternativa.
-      });
-    } else if (typeof video.webkitEnterFullscreen === "function") {
+      fullscreenRequest?.catch(() => {});
+    } else if (typeof video.webkitEnterFullscreen === "function" && memory.fileUrl) {
       video.webkitEnterFullscreen();
     }
   } catch (error) {
     console.info("El navegador mantendrá el video dentro del visor de la aplicación:", error);
   }
 
-  const playback = video.play();
-  playback?.catch((error) => {
-    console.warn("El navegador no pudo iniciar automáticamente el video:", error);
-    if (elements.videoViewerStatus) {
-      elements.videoViewerStatus.textContent = "Tocá reproducir en los controles del video para comenzar.";
-      elements.videoViewerStatus.hidden = false;
+  try {
+    let videoUrl = memory.fileUrl || "";
+    if (!videoUrl) {
+      if (elements.videoViewerStatus) {
+        elements.videoViewerStatus.textContent = "Preparando el video para reproducirlo…";
+        elements.videoViewerStatus.hidden = false;
+        elements.videoViewerStatus.classList.add("is-loading");
+      }
+      const blob = await downloadMemoryBlobFromDrive(memory, (fraction, loadedBytes, totalBytes, chunkNumber, totalChunks) => {
+        if (requestNumber !== videoViewerRequestNumber || !dialog.open || !elements.videoViewerStatus) return;
+        const percent = Math.min(100, Math.floor(fraction * 100));
+        elements.videoViewerStatus.textContent = `Preparando el video… ${percent}% (${formatBytes(loadedBytes)} de ${formatBytes(totalBytes)})`;
+      });
+      videoUrl = registerObjectUrl(blob);
+      memory.fileUrl = videoUrl;
+      memory.videoNeedsOnDemand = false;
     }
-  });
+
+    if (requestNumber !== videoViewerRequestNumber || !dialog.open) return;
+    video.src = videoUrl;
+    video.load();
+    if (elements.videoViewerStatus) {
+      elements.videoViewerStatus.hidden = true;
+      elements.videoViewerStatus.classList.remove("is-loading");
+    }
+
+    const playback = video.play();
+    playback?.catch((error) => {
+      console.warn("El navegador no pudo iniciar automáticamente el video:", error);
+      if (requestNumber === videoViewerRequestNumber && elements.videoViewerStatus) {
+        elements.videoViewerStatus.textContent = "El video ya está preparado. Tocá reproducir en los controles para comenzar.";
+        elements.videoViewerStatus.hidden = false;
+        elements.videoViewerStatus.classList.remove("is-loading");
+      }
+    });
+  } catch (error) {
+    console.error(`No se pudo preparar el video ${memory.fileName || memory.id}:`, error);
+    if (requestNumber === videoViewerRequestNumber && elements.videoViewerStatus) {
+      elements.videoViewerStatus.textContent = `No pudimos preparar este video. ${getFriendlyErrorMessage(error, { action: "get-media", fileName: memory.fileName })}`;
+      elements.videoViewerStatus.hidden = false;
+      elements.videoViewerStatus.classList.remove("is-loading");
+    }
+  }
 }
 
 function closeVideoViewer() {
@@ -6005,7 +6765,10 @@ function closeVideoViewer() {
 }
 
 // El evento close también cubre el cierre mediante Escape del diálogo.
-elements.videoViewerDialog?.addEventListener("close", resetVideoViewer);
+elements.videoViewerDialog?.addEventListener("close", () => {
+  videoViewerRequestNumber += 1;
+  resetVideoViewer();
+});
 elements.videoViewerClose?.addEventListener("click", closeVideoViewer);
 elements.videoViewerDialog?.addEventListener("click", (event) => {
   if (event.target === elements.videoViewerDialog) closeVideoViewer();
@@ -6104,6 +6867,20 @@ function renderMemoryMedia(memory) {
   const container = makeElement("div", "memory-card-media");
   const imagePreviewUrl = memory.thumbnailUrl || memory.optimizedUrl || memory.originalUrl || memory.fileUrl || "";
   const hasMediaPreview = memory.mediaType === "image" ? Boolean(imagePreviewUrl) : Boolean(memory.fileUrl);
+
+  if (memory.mediaType === "video" && memory.videoNeedsOnDemand && !memory.fileUrl) {
+    const preview = makeElement("div", "memory-card-video-preview memory-card-video-placeholder");
+    const playButton = makeElement("button", "memory-card-video-play-button");
+    playButton.type = "button";
+    playButton.setAttribute("aria-label", `Preparar y reproducir video: ${memory.fileName || "recuerdo"}`);
+    playButton.title = "Preparar y reproducir video";
+    playButton.append(makeElement("span", "memory-card-video-play-icon", "▶"));
+    const label = makeElement("span", "memory-card-video-placeholder-label", memory.fileName || "Video guardado");
+    playButton.addEventListener("click", () => { void openVideoViewer(memory); });
+    preview.append(label, playButton);
+    container.append(preview);
+    return container;
+  }
 
   if (!hasMediaPreview && memory.driveFileId && memory.mediaType !== "text") {
 
@@ -6238,15 +7015,26 @@ async function loadDriveMediaForContainer(container) {
         latest.optimizedUrl = await cacheImageBlobAndGetUrl(getOptimizedCacheKey(latest), optimizedBlob);
       } else if (!previewUrl) {
         // Respaldo para archivos antiguos que no tengan miniatura ni versión optimizada.
-        const original = await callDriveBridge("get-media", { fileId: latest.driveFileId });
-        const originalBlob = await dataUrlToBlob(original.dataUrl);
+        const originalBlob = await downloadMemoryBlobFromDrive(latest);
         latest.originalUrl = registerObjectUrl(originalBlob);
       }
-    } else {
-      const media = await callDriveBridge("get-media", { fileId: current.driveFileId });
+    } else if (current.mediaType === "video") {
+      const metadata = await callDriveBridge("get-media-info", { fileId: current.driveFileId });
       const latest = state.memories.find((item) => item.id === memoryId);
       if (!latest) return;
-      latest.fileUrl = media.dataUrl;
+      if (Number(metadata?.size || 0) > DIRECT_MEDIA_DOWNLOAD_MAX_BYTES) {
+        // Los videos grandes no se descargan solo por aparecer en pantalla.
+        // Se recuperan por fragmentos cuando el usuario toca Reproducir.
+        latest.videoNeedsOnDemand = true;
+      } else {
+        const media = await callDriveBridge("get-media", { fileId: current.driveFileId });
+        latest.fileUrl = media.dataUrl;
+      }
+    } else {
+      const latest = state.memories.find((item) => item.id === memoryId);
+      if (!latest) return;
+      const blob = await downloadMemoryBlobFromDrive(latest);
+      latest.fileUrl = registerObjectUrl(blob);
     }
 
     const updated = state.memories.find((item) => item.id === memoryId);

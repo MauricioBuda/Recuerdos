@@ -1,0 +1,5 @@
+Corrección de optimización de fotografías: `DriveApp.File.getContentType()` fue reemplazado por `DriveApp.File.getMimeType()` en las ramas de archivo optimizado existente y recién creado. El normalizador de errores distingue errores de operación ausente en el puente de TypeError internos del servidor.
+Base: recuerdos-carga-200mb-y-recorte-fix-content-length.zip.
+Se conservan la carga reanudable hasta 200 MiB, la descarga por rangos, los mensajes orientativos y el recortador de imágenes.
+Producción: sin modificar. Candidata pendiente de prueba del usuario.
+La limpieza del archivo auxiliar recién creado quedó dentro del bloque de protección: si falla la escritura de metadata, se intenta enviar a papelera la copia optimizada no registrada.

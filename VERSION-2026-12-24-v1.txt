@@ -1,0 +1,5 @@
+Versión candidata de desarrollo: carga de archivos de hasta 200 MiB, avisos de demora y recorte manual de fotografías.
+Base solicitada por el usuario: recuerdos-mensajes-error-orientativos.zip.
+Incluye: carga reanudable de Drive en partes de 4 MiB para archivos mayores de 5 MiB; límite propio de 200 MiB por archivo; descarga por rangos de medios grandes y carga bajo demanda de videos grandes; avisos para archivos >=20 MiB, más de cinco archivos o conjunto >=50 MiB; recorte de fotografías nuevas y existentes mediante diálogo a pantalla completa.
+Backend actualizado: Code.gs y Bridge.html.
+Producción: sin modificar. Versión candidata pendiente de prueba y aprobación del usuario.

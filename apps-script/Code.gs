@@ -9,7 +9,13 @@ const CONFIG = {
 const ARCHIVO_DATOS = "datos_recuerdos.json";
 const CARPETA_ARCHIVOS = "archivos_recuerdos";
 const CARPETA_PORTADAS = "portadas_carpetas";
-const MAX_ARCHIVO_BYTES = 50 * 1024 * 1024;
+const MAX_ARCHIVO_BYTES = 200 * 1024 * 1024;
+const MAX_VIEW_MEDIA_BYTES = 50 * 1024 * 1024;
+const MAX_DIRECT_ARCHIVO_BYTES = 5 * 1024 * 1024;
+const MAX_RESUMABLE_CHUNK_BYTES = 4 * 1024 * 1024;
+const RESUMABLE_UPLOAD_STATE_PREFIX = "NR_UPLOAD_STATE_";
+const RESUMABLE_UPLOAD_KEY_PREFIX = "NR_UPLOAD_KEY_";
+const RESUMABLE_UPLOAD_TTL_MS = 6 * 24 * 60 * 60 * 1000;
 const MAX_PORTADA_CARPETA_BYTES = 5 * 1024 * 1024;
 
 // Copias semanales del índice JSON. No incluye archivos multimedia.
@@ -426,6 +432,8 @@ function apiSaveMemory(idToken, entrada) {
   if (generalDescription !== null && generalDescription.length > 2000) throw new Error("La descripción general supera los 2000 caracteres.");
 
   const archivo = entrada.file || null;
+  const uploadedDriveFileId = String(entrada.uploadedDriveFileId || "").trim();
+  if (archivo && uploadedDriveFileId) throw new Error("La solicitud contiene dos archivos distintos. Volvé a intentar el guardado.");
   let blobNuevo = null;
   if (archivo) {
     const nombre = normalizarNombreArchivo_(archivo.name || "archivo");
@@ -433,11 +441,14 @@ function apiSaveMemory(idToken, entrada) {
     if (!nombre) throw new Error("El nombre del archivo no puede quedar vacío.");
     const base64 = String(archivo.base64 || "");
     if (!base64) throw new Error("El archivo llegó vacío.");
-    if (Number(archivo.size || 0) > MAX_ARCHIVO_BYTES || base64.length > Math.ceil(MAX_ARCHIVO_BYTES * 4 / 3) + 16) {
-      throw new Error("El archivo supera el límite de 50 MB.");
+    if (Number(archivo.size || 0) > MAX_ARCHIVO_BYTES) {
+      throw new Error("El archivo supera el límite de 200 MB por archivo.");
+    }
+    if (Number(archivo.size || 0) > MAX_DIRECT_ARCHIVO_BYTES || base64.length > Math.ceil(MAX_DIRECT_ARCHIVO_BYTES * 4 / 3) + 16) {
+      throw new Error("El archivo debe enviarse mediante la carga por partes. No lo envíes en una sola solicitud.");
     }
     const bytes = Utilities.base64Decode(base64);
-    if (bytes.length > MAX_ARCHIVO_BYTES) throw new Error("El archivo supera el límite de 50 MB.");
+    if (bytes.length > MAX_DIRECT_ARCHIVO_BYTES) throw new Error("El envío directo supera los 5 MB permitidos. Usá la carga por partes.");
     blobNuevo = Utilities.newBlob(bytes, mimeType, nombre);
   }
 
@@ -473,7 +484,24 @@ function apiSaveMemory(idToken, entrada) {
     let archivoDriveRenombrado = null;
     let nombreAnteriorDrive = "";
 
-    if (blobNuevo) {
+    if (uploadedDriveFileId) {
+      const uploaded = DriveApp.getFileById(uploadedDriveFileId);
+      const carpetaArchivos = obtenerCarpetaArchivos_();
+      if (uploaded.isTrashed() || !archivoDentroDeCarpeta_(uploaded, carpetaArchivos.getId())) {
+        throw new Error("El archivo transferido no pertenece al almacenamiento autorizado de Nuestros recuerdos.");
+      }
+      archivoNuevoDrive = uploaded;
+      nuevoFileId = uploaded.getId();
+      nuevoNombre = uploaded.getName();
+      nuevoTipo = uploaded.getMimeType() || "application/octet-stream";
+      nuevoOptimizedFileId = "";
+      nuevoOptimizedFileName = "";
+      nuevoOptimizedFileType = "";
+      if (nuevoTipo.indexOf("image/") === 0) mediaType = "image";
+      else if (nuevoTipo.indexOf("video/") === 0) mediaType = "video";
+      else if (nuevoTipo.indexOf("audio/") === 0) mediaType = "audio";
+      else mediaType = "file";
+    } else if (blobNuevo) {
       const carpeta = obtenerCarpetaArchivos_();
       archivoNuevoDrive = carpeta.createFile(blobNuevo);
       nuevoFileId = archivoNuevoDrive.getId();
@@ -491,7 +519,7 @@ function apiSaveMemory(idToken, entrada) {
       mediaType = "text";
     }
 
-    if (existente && !blobNuevo && entrada.fileName !== undefined && existente.driveFileId) {
+    if (existente && !blobNuevo && !uploadedDriveFileId && entrada.fileName !== undefined && existente.driveFileId) {
       const nombreSolicitado = normalizarNombreArchivo_(entrada.fileName);
       if (!nombreSolicitado) throw new Error("El nombre del archivo no puede quedar vacío.");
 
@@ -549,7 +577,7 @@ function apiSaveMemory(idToken, entrada) {
       throw error;
     }
 
-    if (existente && blobNuevo && existente.driveFileId && existente.driveFileId !== nuevoFileId) {
+    if (existente && (blobNuevo || uploadedDriveFileId) && existente.driveFileId && existente.driveFileId !== nuevoFileId) {
       enviarArchivoAlaPapeleraSiEsNuestro_(existente.driveFileId);
       if (existente.optimizedDriveFileId) {
         enviarArchivoAlaPapeleraSiEsNuestro_(existente.optimizedDriveFileId);
@@ -557,6 +585,332 @@ function apiSaveMemory(idToken, entrada) {
     }
     return recuerdo;
   });
+}
+
+
+// ---------- Carga reanudable por fragmentos mediante Google Drive API v3 ----------
+function hashClaveSubida_(clave) {
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(clave || ""));
+  return Utilities.base64EncodeWebSafe(digest).replace(/=+$/g, "").slice(0, 40);
+}
+
+function clavePropiedadSubida_(clave) {
+  return RESUMABLE_UPLOAD_KEY_PREFIX + hashClaveSubida_(clave);
+}
+
+function claveEstadoSubida_(uploadId) {
+  return RESUMABLE_UPLOAD_STATE_PREFIX + String(uploadId || "");
+}
+
+function leerEstadoSubida_(uploadId) {
+  const raw = PropertiesService.getScriptProperties().getProperty(claveEstadoSubida_(uploadId));
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch (_) { return null; }
+}
+
+function guardarEstadoSubida_(state) {
+  PropertiesService.getScriptProperties().setProperty(claveEstadoSubida_(state.uploadId), JSON.stringify(state));
+}
+
+function obtenerHeaderRespuesta_(response, headerName) {
+  const headers = response.getAllHeaders ? response.getAllHeaders() : {};
+  const wanted = String(headerName || "").toLowerCase();
+  const key = Object.keys(headers || {}).find(function (candidate) {
+    return candidate.toLowerCase() === wanted;
+  });
+  return key ? String(headers[key] || "") : "";
+}
+
+function extraerSiguienteByte_(response, fallback) {
+  const range = obtenerHeaderRespuesta_(response, "Range");
+  const match = range.match(/bytes=0-(\d+)/i);
+  return match ? Number(match[1]) + 1 : fallback;
+}
+
+function completarEstadoSubidaDesdeRespuesta_(state, response) {
+  const code = response.getResponseCode();
+  // Drive puede devolver una URL de sesión renovada durante la transferencia.
+  // Si lo hace, la persistimos antes de continuar con el próximo fragmento.
+  const refreshedSessionUrl = obtenerHeaderRespuesta_(response, "Location");
+  if (refreshedSessionUrl) state.sessionUrl = refreshedSessionUrl;
+  if (code === 308) {
+    state.nextByte = extraerSiguienteByte_(response, state.nextByte || 0);
+    state.updatedAt = new Date().toISOString();
+    guardarEstadoSubida_(state);
+    return { complete: false, nextByte: state.nextByte, totalBytes: state.totalBytes };
+  }
+  if (code === 200 || code === 201) {
+    let metadata = {};
+    const body = response.getContentText() || "{}";
+    try { metadata = JSON.parse(body); } catch (_) { metadata = {}; }
+    if (!metadata.id) throw new Error("Google Drive terminó la transferencia pero no devolvió el identificador del archivo.");
+    state.status = "complete";
+    state.driveFileId = String(metadata.id);
+    state.fileName = String(metadata.name || state.fileName);
+    state.fileType = String(metadata.mimeType || state.mimeType);
+    state.nextByte = state.totalBytes;
+    state.completedAt = new Date().toISOString();
+    state.updatedAt = state.completedAt;
+    guardarEstadoSubida_(state);
+    return { complete: true, nextByte: state.totalBytes, totalBytes: state.totalBytes, driveFileId: state.driveFileId };
+  }
+  if (code === 404 || code === 410) {
+    state.status = "expired";
+    state.updatedAt = new Date().toISOString();
+    guardarEstadoSubida_(state);
+    throw new Error("La sesión de carga de Google Drive venció. Volvé a intentar el archivo para iniciar una transferencia nueva.");
+  }
+  if (code >= 400 && code < 500 && code !== 429) {
+    // Drive indica que una respuesta 4xx distinta de rate limit requiere
+    // iniciar una sesión nueva. La marcamos para que el próximo reintento
+    // no quede atado a una sesión que ya fue rechazada.
+    state.status = "expired";
+    state.updatedAt = new Date().toISOString();
+    guardarEstadoSubida_(state);
+    throw new Error("Google Drive rechazó esta sesión de transferencia (HTTP " + code + "). Al reintentar se iniciará una sesión nueva; el recuerdo no se marcará como guardado hasta completar la transferencia.");
+  }
+  throw new Error("Google Drive rechazó un fragmento de la carga. Código HTTP: " + code + ". Revisá la conexión y reintentá el archivo.");
+}
+
+// UrlFetchApp calcula Content-Length a partir de payload. No agregarlo manualmente
+// en headers: Apps Script rechaza ese encabezado con Header:Content-Length.
+function consultarEstadoSubidaDrive_(state) {
+  if (state.status === "complete" || state.status === "committed") {
+    return { complete: true, nextByte: state.totalBytes, totalBytes: state.totalBytes, driveFileId: state.driveFileId };
+  }
+  const response = UrlFetchApp.fetch(state.sessionUrl, {
+    method: "put",
+    contentType: "application/octet-stream",
+    payload: "",
+    headers: {
+      Authorization: "Bearer " + ScriptApp.getOAuthToken(),
+      "Content-Range": "bytes */" + state.totalBytes
+    },
+    muteHttpExceptions: true,
+    followRedirects: false
+  });
+  return completarEstadoSubidaDesdeRespuesta_(state, response);
+}
+
+function limpiarSubidasReanudablesAntiguas_() {
+  const properties = PropertiesService.getScriptProperties();
+  const all = properties.getProperties();
+  const now = Date.now();
+  Object.keys(all).forEach(function (key) {
+    if (key.indexOf(RESUMABLE_UPLOAD_STATE_PREFIX) !== 0) return;
+    let state;
+    try { state = JSON.parse(all[key]); } catch (_) { properties.deleteProperty(key); return; }
+    const created = Date.parse(state.createdAt || "") || 0;
+    if (created && now - created > RESUMABLE_UPLOAD_TTL_MS) {
+      properties.deleteProperty(key);
+      if (state.idempotencyKey) properties.deleteProperty(clavePropiedadSubida_(state.idempotencyKey));
+    }
+  });
+}
+
+function apiBeginMemoryUpload(idToken, entrada) {
+  const usuario = verificarUsuarioFirebase_(idToken);
+  entrada = entrada || {};
+  const id = String(entrada.id || "").trim();
+  const idempotencyKey = String(entrada.idempotencyKey || "").trim();
+  const fileName = normalizarNombreArchivo_(entrada.fileName || "archivo");
+  const mimeType = String(entrada.mimeType || "application/octet-stream").slice(0, 150);
+  const totalBytes = Number(entrada.size || entrada.totalBytes || 0);
+  const folderId = String(entrada.folderId || "");
+  if (!id || !idempotencyKey || idempotencyKey.length > 120) throw new Error("No se pudo identificar esta subida. Volvé a intentar el archivo.");
+  if (!fileName) throw new Error("El nombre del archivo no puede quedar vacío.");
+  if (!Number.isSafeInteger(totalBytes) || totalBytes <= 0) throw new Error("El archivo está vacío o tiene un tamaño inválido.");
+  if (totalBytes > MAX_ARCHIVO_BYTES) throw new Error("El archivo supera el límite de 200 MB por archivo.");
+
+  const datos = leerDatos_();
+  const existingMemory = datos.memories.find(function (item) { return item.id === id; });
+  if (existingMemory && existingMemory.lastUploadKey === idempotencyKey) {
+    return { alreadySaved: true, memory: existingMemory, complete: true, nextByte: totalBytes, totalBytes: totalBytes };
+  }
+  if (folderId && !datos.folders.some(function (folder) { return folder.id === folderId; })) {
+    throw new Error("La carpeta seleccionada ya no existe. Actualizá la aplicación.");
+  }
+
+  const properties = PropertiesService.getScriptProperties();
+  const mappingKey = clavePropiedadSubida_(idempotencyKey);
+  const mappedId = properties.getProperty(mappingKey);
+  if (mappedId) {
+    const previous = leerEstadoSubida_(mappedId);
+    if (previous && previous.ownerUid === usuario.uid && previous.memoryId === id && previous.totalBytes === totalBytes && previous.fileName === fileName && previous.mimeType === mimeType && previous.folderId === folderId) {
+      if (previous.status === "expired" || previous.status === "rolledback" || (Date.now() - (Date.parse(previous.createdAt || "") || 0)) > RESUMABLE_UPLOAD_TTL_MS) {
+        properties.deleteProperty(claveEstadoSubida_(mappedId));
+        properties.deleteProperty(mappingKey);
+      } else {
+        if (previous.status === "uploading") {
+          const status = consultarEstadoSubidaDrive_(previous);
+          return { uploadId: previous.uploadId, nextByte: status.nextByte, totalBytes: totalBytes, complete: status.complete, driveFileId: status.driveFileId || "" };
+        }
+        return { uploadId: previous.uploadId, nextByte: previous.nextByte || totalBytes, totalBytes: totalBytes, complete: previous.status === "complete" || previous.status === "committed", driveFileId: previous.driveFileId || "" };
+      }
+    }
+  }
+
+  limpiarSubidasReanudablesAntiguas_();
+  const carpetaArchivos = obtenerCarpetaArchivos_();
+  const metadata = {
+    name: fileName,
+    mimeType: mimeType,
+    parents: [carpetaArchivos.getId()],
+    appProperties: { nuestrosRecuerdosMemoryId: id, nuestrosRecuerdosUploadKey: hashClaveSubida_(idempotencyKey) }
+  };
+  const response = UrlFetchApp.fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size", {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify(metadata),
+    headers: {
+      Authorization: "Bearer " + ScriptApp.getOAuthToken(),
+      "X-Upload-Content-Type": mimeType,
+      "X-Upload-Content-Length": String(totalBytes)
+    },
+    muteHttpExceptions: true,
+    followRedirects: false
+  });
+  const code = response.getResponseCode();
+  if (code < 200 || code >= 300) {
+    throw new Error("Google Drive no pudo iniciar la transferencia reanudable. Código HTTP: " + code + ". Revisá los permisos y volvé a intentar.");
+  }
+  const sessionUrl = obtenerHeaderRespuesta_(response, "Location");
+  if (!sessionUrl) throw new Error("Google Drive no devolvió la dirección de la sesión de carga. Volvé a intentar.");
+
+  const uploadId = Utilities.getUuid();
+  const now = new Date().toISOString();
+  const state = {
+    uploadId: uploadId,
+    ownerUid: usuario.uid,
+    memoryId: id,
+    idempotencyKey: idempotencyKey,
+    folderId: folderId,
+    fileName: fileName,
+    mimeType: mimeType,
+    totalBytes: totalBytes,
+    nextByte: 0,
+    sessionUrl: sessionUrl,
+    status: "uploading",
+    createdAt: now,
+    updatedAt: now
+  };
+  guardarEstadoSubida_(state);
+  properties.setProperty(mappingKey, uploadId);
+  return { uploadId: uploadId, nextByte: 0, totalBytes: totalBytes, complete: false, chunkBytes: MAX_RESUMABLE_CHUNK_BYTES };
+}
+
+// El tamaño del cuerpo lo calcula UrlFetchApp desde el Blob de payload;
+// Content-Length no debe establecerse manualmente en headers.
+function apiUploadMemoryChunk(idToken, entrada) {
+  const usuario = verificarUsuarioFirebase_(idToken);
+  entrada = entrada || {};
+  const uploadId = String(entrada.uploadId || "");
+  const state = leerEstadoSubida_(uploadId);
+  if (!state || state.ownerUid !== usuario.uid) throw new Error("La sesión de carga ya no está disponible. Volvé a iniciar la subida del archivo.");
+  if (state.status === "complete" || state.status === "committed") {
+    return { complete: true, nextByte: state.totalBytes, totalBytes: state.totalBytes, driveFileId: state.driveFileId };
+  }
+  const start = Number(entrada.start);
+  const end = Number(entrada.end);
+  const total = Number(entrada.totalBytes);
+  const base64 = String(entrada.base64 || "");
+  if (total !== state.totalBytes || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end >= total) {
+    throw new Error("El fragmento recibido no corresponde a esta transferencia. Volvé a intentar el archivo.");
+  }
+  if (start !== state.nextByte) {
+    return { complete: false, nextByte: state.nextByte, totalBytes: state.totalBytes, outOfSync: true };
+  }
+  if (!base64) throw new Error("El fragmento llegó vacío. Volvé a intentar esta parte.");
+  const bytes = Utilities.base64Decode(base64);
+  if (bytes.length !== end - start + 1 || bytes.length > MAX_RESUMABLE_CHUNK_BYTES) {
+    throw new Error("El tamaño del fragmento no coincide con el archivo. Volvé a intentar la transferencia.");
+  }
+  const isLast = end + 1 === total;
+  if (!isLast && bytes.length % (256 * 1024) !== 0) {
+    throw new Error("El fragmento no respeta el tamaño requerido por Google Drive. Volvé a intentar.");
+  }
+
+  const response = UrlFetchApp.fetch(state.sessionUrl, {
+    method: "put",
+    contentType: state.mimeType,
+    payload: Utilities.newBlob(bytes, state.mimeType, state.fileName),
+    headers: {
+      Authorization: "Bearer " + ScriptApp.getOAuthToken(),
+      "Content-Range": "bytes " + start + "-" + end + "/" + total
+    },
+    muteHttpExceptions: true,
+    followRedirects: false
+  });
+  return completarEstadoSubidaDesdeRespuesta_(state, response);
+}
+
+function apiGetMemoryUploadStatus(idToken, uploadId) {
+  const usuario = verificarUsuarioFirebase_(idToken);
+  uploadId = String(uploadId || "");
+  const state = leerEstadoSubida_(uploadId);
+  if (!state || state.ownerUid !== usuario.uid) throw new Error("No encontramos la sesión de carga. Volvé a intentar el archivo.");
+  if (state.status === "committed" || state.status === "complete") {
+    return { complete: true, nextByte: state.totalBytes, totalBytes: state.totalBytes, driveFileId: state.driveFileId || "", status: state.status };
+  }
+  const result = consultarEstadoSubidaDrive_(state);
+  return Object.assign(result, { status: state.status });
+}
+
+function apiCommitMemoryUpload(idToken, entrada) {
+  const usuario = verificarUsuarioFirebase_(idToken);
+  entrada = entrada || {};
+  const uploadId = String(entrada.uploadId || "");
+  const state = leerEstadoSubida_(uploadId);
+  if (!state || state.ownerUid !== usuario.uid) {
+    const datos = leerDatos_();
+    const existing = datos.memories.find(function (item) {
+      return item.id === String(entrada.id || "") && item.lastUploadKey === String(entrada.idempotencyKey || "");
+    });
+    if (existing) return existing;
+    throw new Error("No encontramos la transferencia terminada. Volvé a consultar el archivo antes de repetir la subida.");
+  }
+  if (state.status === "uploading") consultarEstadoSubidaDrive_(state);
+  if (state.status !== "complete" && state.status !== "committed") {
+    throw new Error("Todavía falta recibir una parte del archivo. La transferencia no se guardó.");
+  }
+
+  let saved;
+  try {
+    saved = apiSaveMemory(idToken, {
+      id: state.memoryId,
+      idempotencyKey: state.idempotencyKey,
+      folderId: state.folderId,
+      description: String(entrada.description || ""),
+      generalDescription: entrada.generalDescription === undefined ? "" : String(entrada.generalDescription || ""),
+      memoryDate: String(entrada.memoryDate || ""),
+      isEdit: entrada.isEdit === true,
+      isFavorite: entrada.isFavorite,
+      uploadedDriveFileId: state.driveFileId,
+      fileName: state.fileName
+    });
+  } catch (error) {
+    // apiSaveMemory puede mover a papelera un original recién transferido
+    // si falla la escritura del JSON. En ese caso se descarta esta sesión
+    // para que el próximo intento inicie una transferencia limpia.
+    try {
+      const uploaded = DriveApp.getFileById(state.driveFileId);
+      if (uploaded.isTrashed()) {
+        state.status = "rolledback";
+        state.updatedAt = new Date().toISOString();
+        guardarEstadoSubida_(state);
+      }
+    } catch (rollbackCheckError) {
+      console.warn("No se pudo comprobar el estado del archivo tras un fallo de guardado:", rollbackCheckError);
+    }
+    throw error;
+  }
+
+  // El registro ya contiene lastUploadKey, por lo que un reintento posterior
+  // puede reconocerlo aunque eliminemos las propiedades temporales de sesión.
+  const properties = PropertiesService.getScriptProperties();
+  properties.deleteProperty(claveEstadoSubida_(uploadId));
+  properties.deleteProperty(clavePropiedadSubida_(state.idempotencyKey));
+  return saved;
 }
 
 function apiSetMemoryFavorite(idToken, id, isFavorite) {
@@ -653,11 +1007,117 @@ function apiGetMedia(idToken, fileId) {
   }
   const blob = file.getBlob();
   const bytes = blob.getBytes();
-  if (bytes.length > MAX_ARCHIVO_BYTES) {
-    throw new Error("Este archivo supera el límite actual de visualización de 50 MB. Volvé a subirlo con un tamaño menor.");
+  if (bytes.length > MAX_VIEW_MEDIA_BYTES) {
+    throw new Error("Este archivo supera el límite actual de visualización de 50 MB. Para verlo, necesitás una versión más liviana.");
   }
   return {
     dataUrl: "data:" + (blob.getContentType() || "application/octet-stream") + ";base64," + Utilities.base64Encode(bytes)
+  };
+}
+
+// Devuelve metadatos sin transferir el contenido completo del archivo.
+// La autorización se vuelve a comprobar en cada solicitud del navegador.
+function apiGetMemoryMediaInfo(idToken, fileId) {
+  verificarUsuarioFirebase_(idToken);
+  fileId = String(fileId || "").trim();
+  if (!fileId) throw new Error("Falta el identificador del archivo.");
+
+  const datos = leerDatos_();
+  const recuerdo = datos.memories.find(function (item) { return item.driveFileId === fileId; });
+  if (!recuerdo) throw new Error("El archivo no está asociado a un recuerdo autorizado.");
+
+  const file = DriveApp.getFileById(fileId);
+  const carpeta = obtenerCarpetaArchivos_();
+  if (file.isTrashed() || !archivoDentroDeCarpeta_(file, carpeta.getId())) {
+    throw new Error("El archivo no pertenece a la carpeta de almacenamiento de esta aplicación.");
+  }
+
+  const size = Number(file.getSize() || 0);
+  if (!Number.isSafeInteger(size) || size <= 0) throw new Error("Google Drive devolvió un tamaño inválido para este archivo.");
+  if (size > MAX_ARCHIVO_BYTES) throw new Error("El archivo supera el límite de 200 MB que maneja Nuestros recuerdos.");
+
+  return {
+    fileId: file.getId(),
+    fileName: file.getName(),
+    mimeType: file.getMimeType() || recuerdo.fileType || "application/octet-stream",
+    size: size,
+    mediaType: recuerdo.mediaType || "file"
+  };
+}
+
+// Descarga un rango de bytes del archivo original. La respuesta es pequeña
+// (hasta 4 MiB) para no devolver videos grandes en una sola llamada a Apps Script.
+function apiGetMemoryMediaChunk(idToken, entrada) {
+  verificarUsuarioFirebase_(idToken);
+  entrada = entrada || {};
+  const fileId = String(entrada.fileId || "").trim();
+  if (!fileId) throw new Error("Falta el identificador del archivo.");
+
+  const datos = leerDatos_();
+  const recuerdo = datos.memories.find(function (item) { return item.driveFileId === fileId; });
+  if (!recuerdo) throw new Error("El archivo no está asociado a un recuerdo autorizado.");
+
+  const file = DriveApp.getFileById(fileId);
+  const carpeta = obtenerCarpetaArchivos_();
+  if (file.isTrashed() || !archivoDentroDeCarpeta_(file, carpeta.getId())) {
+    throw new Error("El archivo no pertenece a la carpeta de almacenamiento de esta aplicación.");
+  }
+
+  const actualSize = Number(file.getSize() || 0);
+  const totalBytes = Number(entrada.totalBytes);
+  const start = Number(entrada.start);
+  const end = Number(entrada.end);
+  if (actualSize > MAX_ARCHIVO_BYTES) throw new Error("El archivo supera el límite de 200 MB que maneja Nuestros recuerdos.");
+  if (totalBytes !== actualSize || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end >= totalBytes) {
+    throw new Error("El rango solicitado no coincide con el tamaño actual del archivo. Actualizá la página y volvé a intentar.");
+  }
+
+  const requestedBytes = end - start + 1;
+  if (requestedBytes > MAX_RESUMABLE_CHUNK_BYTES) {
+    throw new Error("La parte solicitada es demasiado grande. Volvé a intentar la descarga desde la aplicación.");
+  }
+  const isLast = end + 1 === totalBytes;
+  if (!isLast && requestedBytes % (256 * 1024) !== 0) {
+    throw new Error("El rango solicitado no respeta el tamaño de transferencia requerido.");
+  }
+
+  const response = UrlFetchApp.fetch(
+    "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media",
+    {
+      method: "get",
+      headers: {
+        Authorization: "Bearer " + ScriptApp.getOAuthToken(),
+        Range: "bytes=" + start + "-" + end
+      },
+      muteHttpExceptions: true
+    }
+  );
+
+  const code = response.getResponseCode();
+  if (code !== 206) {
+    throw new Error("Google Drive no pudo entregar una parte del archivo. Código HTTP: " + code + ". Volvé a intentar la descarga.");
+  }
+
+  const bytes = response.getBlob().getBytes();
+  if (bytes.length !== requestedBytes) {
+    throw new Error("Google Drive entregó una parte incompleta del archivo. Volvé a intentar la descarga.");
+  }
+
+  const contentRange = obtenerHeaderRespuesta_(response, "Content-Range");
+  if (contentRange) {
+    const match = contentRange.match(/^bytes\s+(\d+)-(\d+)\/(\d+)$/i);
+    if (!match || Number(match[1]) !== start || Number(match[2]) !== end || Number(match[3]) !== totalBytes) {
+      throw new Error("La respuesta de Google Drive no corresponde a la parte solicitada. Volvé a intentar la descarga.");
+    }
+  }
+
+  return {
+    fileId: fileId,
+    start: start,
+    end: end,
+    size: bytes.length,
+    totalBytes: totalBytes,
+    base64: Utilities.base64Encode(bytes)
   };
 }
 
@@ -715,24 +1175,30 @@ function apiSaveOptimizedMedia(idToken, id, entrada) {
         id: recuerdo.id,
         optimizedDriveFileId: anteriorId,
         optimizedFileName: recuerdo.optimizedFileName || existente.getName(),
-        optimizedFileType: recuerdo.optimizedFileType || existente.getContentType(),
+        optimizedFileType: recuerdo.optimizedFileType || existente.getMimeType(),
         updatedAt: recuerdo.updatedAt || "",
         alreadyExists: true
       };
     }
     const nuevoArchivo = carpeta.createFile(blob);
-    const actualizado = Object.assign({}, recuerdo, {
-      optimizedDriveFileId: nuevoArchivo.getId(),
-      optimizedFileName: nuevoArchivo.getName(),
-      optimizedFileType: nuevoArchivo.getContentType(),
-      updatedAt: new Date().toISOString()
-    });
-
+    let actualizado;
     try {
+      actualizado = Object.assign({}, recuerdo, {
+        optimizedDriveFileId: nuevoArchivo.getId(),
+        optimizedFileName: nuevoArchivo.getName(),
+        optimizedFileType: nuevoArchivo.getMimeType(),
+        updatedAt: new Date().toISOString()
+      });
       datos.memories[index] = actualizado;
       escribirDatos_(datos);
     } catch (error) {
-      nuevoArchivo.setTrashed(true);
+      // Si falla la metadata luego de crear el archivo auxiliar, no dejar
+      // una copia optimizada huérfana en Drive.
+      try {
+        nuevoArchivo.setTrashed(true);
+      } catch (cleanupError) {
+        console.warn("No se pudo limpiar la versión optimizada recién creada:", cleanupError);
+      }
       throw error;
     }
 

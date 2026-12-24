@@ -94,6 +94,18 @@
               case "save-memory":
                 runner.apiSaveMemory(token, payload);
                 break;
+              case "begin-memory-upload":
+                runner.apiBeginMemoryUpload(token, payload);
+                break;
+              case "upload-memory-chunk":
+                runner.apiUploadMemoryChunk(token, payload);
+                break;
+              case "get-memory-upload-status":
+                runner.apiGetMemoryUploadStatus(token, payload.uploadId);
+                break;
+              case "commit-memory-upload":
+                runner.apiCommitMemoryUpload(token, payload);
+                break;
               case "save-optimized-media":
                 runner.apiSaveOptimizedMedia(token, payload.id, payload);
                 break;
@@ -108,6 +120,12 @@
                 break;
               case "get-media":
                 runner.apiGetMedia(token, payload.fileId);
+                break;
+              case "get-media-info":
+                runner.apiGetMemoryMediaInfo(token, payload.fileId);
+                break;
+              case "get-media-chunk":
+                runner.apiGetMemoryMediaChunk(token, payload);
                 break;
               case "get-optimized-media":
                 runner.apiGetOptimizedMedia(token, payload.fileId);
