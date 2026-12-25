@@ -3647,6 +3647,7 @@ body.is-folder-order-open {
   margin: auto;
   padding: 0;
   overflow: hidden;
+  overscroll-behavior: contain;
   border: 1px solid rgb(255 255 255 / 76%);
   border-radius: 20px;
   color: var(--color-text);
@@ -3708,6 +3709,7 @@ body.is-folder-order-open {
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
+  scrollbar-gutter: stable;
 }
 .folder-cover-collage-dialog-footer {
   flex: 0 0 auto;
@@ -3792,11 +3794,21 @@ body.is-folder-order-open {
   }
   .folder-cover-collage-dialog-footer .folder-cover-collage-actions {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
     width: 100%;
   }
-  .folder-cover-collage-dialog-footer .folder-cover-collage-count { grid-column: 1 / -1; margin: 0; text-align: center; }
-  .folder-cover-collage-dialog-footer .folder-cover-collage-actions .button { width: 100%; min-width: 0; }
+  .folder-cover-collage-dialog-footer .folder-cover-collage-count {
+    grid-column: 1 / -1;
+    justify-self: center;
+    margin: 0;
+    text-align: center;
+  }
+  .folder-cover-collage-dialog-footer .folder-cover-collage-actions .button {
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
 }
 @media (max-width: 360px) {
   .folder-cover-collage-dialog-layout { padding: 10px; }

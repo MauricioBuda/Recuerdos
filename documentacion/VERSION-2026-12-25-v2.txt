@@ -1,0 +1,10 @@
+Versión candidata: corrección del scroll móvil del selector de collage y alineación de botones
+Base: recuerdos-collage-scroll-y-sorprendeme-5s.zip
+Cambios:
+- El listener global de bloqueo permite desplazamiento dentro del diálogo modal de collage; el resto de la página sigue bloqueado.
+- El contador recibe la clase que necesita el CSS móvil para ocupar una fila completa.
+- «Crear collage» y «Cancelar» quedan en la misma fila.
+Archivos modificados: index.html, src/main.js, src/style.css.
+Apps Script / Bridge / Firebase: sin cambios.
+Producción: sin modificar.
+Estado: candidata pendiente de prueba y aprobación del usuario.

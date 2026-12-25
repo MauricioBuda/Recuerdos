@@ -1160,10 +1160,21 @@ function setUploadInteractionLock(active) {
 function preventPageScrollDuringUpload(event) {
   if (!document.body.classList.contains("is-global-loading")) return;
 
+  // Los diálogos modales mantienen el fondo inerte por sí mismos. Permitir
+  // wheel/touchmove/teclas de desplazamiento dentro del selector de collage,
+  // incluso cuando se abrió desde un formulario que ya mantiene el bloqueo global.
+  const eventTarget = event.target instanceof Element
+    ? event.target
+    : event.target?.parentElement;
+  if (elements.folderCoverCollageDialog?.open &&
+      eventTarget && elements.folderCoverCollageDialog.contains(eventTarget)) {
+    return;
+  }
+
   // En los formularios de edición el contenido del cuadro puede desplazarse,
   // pero nunca debe desplazarse la página que queda desenfocada detrás.
   if (elements.globalLoadingOverlay?.classList.contains("is-editor-mode") &&
-      event.target instanceof Element && event.target.closest("#global-loading-content")) {
+      eventTarget?.closest("#global-loading-content")) {
     return;
   }
 
