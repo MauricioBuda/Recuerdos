@@ -1,0 +1,9 @@
+Versión candidata: selector de collage desplazable y transición de «Sorprendeme» de 5 segundos
+Base: recuerdos-collage-reutilizable-y-sorprendeme.zip
+Cambios:
+- Selector de collage con altura adaptable y lista interna desplazable con rueda/táctil.
+- «Sorprendeme»: foto centrada desde el primer fotograma y desenfoque progresivo de 30 px a 0 px durante 5 segundos, sin modificar el transform de centrado.
+Archivos modificados: src/style.css, src/main.js.
+Apps Script / Bridge / Firebase: sin cambios.
+Producción: sin modificar.
+Estado: candidata pendiente de prueba y aprobación del usuario.

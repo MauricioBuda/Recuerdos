@@ -6939,7 +6939,7 @@ async function showPhotoViewerImage(url, requestNumber) {
     void elements.photoViewerImageFrame.offsetWidth;
     elements.photoViewerImageFrame.classList.add("is-surprise-reveal");
     elements.photoViewerImageFrame.addEventListener("animationend", (event) => {
-      if (event.animationName === "surprise-photo-reveal") {
+      if (event.animationName === "surprise-photo-focus") {
         elements.photoViewerImageFrame?.classList.remove("is-surprise-reveal");
       }
     }, { once: true });

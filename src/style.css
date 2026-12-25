@@ -3638,9 +3638,12 @@ body.is-folder-order-open {
 .folder-cover-picker-actions .button { min-height: 36px; }
 .folder-cover-collage-dialog {
   width: min(760px, calc(100vw - 28px));
+  height: min(86vh, 780px);
+  height: min(86dvh, 780px);
   max-width: none;
   max-height: min(90vh, 900px);
   max-height: min(90dvh, 900px);
+  min-height: 0;
   margin: auto;
   padding: 0;
   overflow: hidden;
@@ -3658,8 +3661,11 @@ body.is-folder-order-open {
 }
 .folder-cover-collage-dialog-layout {
   display: flex;
-  max-height: min(90vh, 900px);
-  max-height: min(90dvh, 900px);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  box-sizing: border-box;
   flex-direction: column;
   gap: 12px;
   padding: 20px;
@@ -3668,11 +3674,20 @@ body.is-folder-order-open {
 .folder-cover-collage-dialog-header .eyebrow { margin: 0 0 5px; }
 .folder-cover-collage-dialog-header h2 { margin: 0; font-size: 20px; }
 .folder-cover-collage-dialog-header p:last-child { margin: 6px 0 0; color: var(--color-muted); font-size: 12px; line-height: 1.45; }
-.folder-cover-collage-dialog-body { display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.folder-cover-collage-dialog-body {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
 .folder-cover-collage-dialog-body > .folder-cover-gallery {
   display: flex;
+  width: 100%;
   height: 100%;
+  min-height: 0;
   max-height: 100%;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 10px;
   padding: 0;
@@ -3682,11 +3697,17 @@ body.is-folder-order-open {
   background: transparent;
 }
 .folder-cover-collage-dialog-body .folder-cover-gallery-list {
-  flex: 1 1 auto;
-  min-height: 150px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
   max-height: none;
   grid-auto-rows: minmax(58px, auto);
-  overscroll-behavior: contain;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 .folder-cover-collage-dialog-footer {
   flex: 0 0 auto;
@@ -3731,13 +3752,16 @@ body.is-folder-order-open {
 
 /* Aparición suave y enfocada para el recuerdo elegido por «Sorprendeme». */
 .photo-viewer-image-frame.is-surprise-reveal .photo-viewer-image {
-  animation: surprise-photo-reveal 1050ms cubic-bezier(.2, .72, .22, 1) both;
+  /* No animar transform: la imagen usa translate(-50%, -50%) para quedar centrada. */
+  animation: surprise-photo-focus 5s linear both;
 }
-@keyframes surprise-photo-reveal {
-  0% { opacity: 0; filter: blur(16px); transform: scale(.94); }
-  38% { opacity: .62; filter: blur(7px); transform: scale(.975); }
-  72% { opacity: .94; filter: blur(1.5px); transform: scale(.995); }
-  100% { opacity: 1; filter: blur(0); transform: scale(1); }
+@keyframes surprise-photo-focus {
+  0% { filter: blur(30px); }
+  20% { filter: blur(24px); }
+  40% { filter: blur(18px); }
+  60% { filter: blur(12px); }
+  80% { filter: blur(6px); }
+  100% { filter: blur(0); }
 }
 
 @media (max-width: 600px) {
@@ -3745,20 +3769,26 @@ body.is-folder-order-open {
   .folder-cover-picker-actions .button { width: 100%; min-width: 0; }
   .folder-cover-collage-dialog {
     width: calc(100vw - 14px);
+    height: calc(100vh - 14px);
+    height: calc(100dvh - 14px);
     max-height: calc(100vh - 14px);
     max-height: calc(100dvh - 14px);
     border-radius: 16px;
   }
   .folder-cover-collage-dialog-layout {
-    max-height: calc(100vh - 14px);
-    max-height: calc(100dvh - 14px);
+    height: 100%;
+    max-height: none;
     gap: 9px;
     padding: 13px;
   }
   .folder-cover-collage-dialog-header h2 { font-size: 18px; }
   .folder-cover-collage-dialog-body .folder-cover-gallery-list {
     grid-template-columns: minmax(0, 1fr);
-    min-height: 120px;
+    min-height: 0;
+    flex: 1 1 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
   }
   .folder-cover-collage-dialog-footer .folder-cover-collage-actions {
     display: grid;
