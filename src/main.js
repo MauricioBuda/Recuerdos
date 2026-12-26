@@ -67,9 +67,17 @@ const elements = {
   folderCoverCollageActions: $("#folder-cover-collage-actions"),
   folderCoverCollageCount: $("#folder-cover-collage-count"),
   folderCoverCollageCreate: $("#folder-cover-collage-create"),
+  folderCoverCollageBack: $("#folder-cover-collage-back"),
+  folderCoverCollageApply: $("#folder-cover-collage-apply"),
   folderCoverCollageCancel: $("#folder-cover-collage-cancel"),
   folderCoverCollageDialog: $("#folder-cover-collage-dialog"),
+  folderCoverCollageDialogTitle: $("#folder-cover-collage-dialog-title"),
+  folderCoverCollageDialogDescription: $("#folder-cover-collage-dialog-description"),
   folderCoverCollageDialogBody: $("#folder-cover-collage-dialog-body"),
+  folderCoverCollageEditor: $("#folder-cover-collage-editor"),
+  folderCoverCollageEditGrid: $("#folder-cover-collage-edit-grid"),
+  folderCoverCollageActiveLabel: $("#folder-cover-collage-active-label"),
+  folderCoverCollageResetActive: $("#folder-cover-collage-reset-active"),
   folderCoverCollageDialogFooter: $("#folder-cover-collage-dialog-footer"),
   folderCoverCollageDialogStatus: $("#folder-cover-collage-dialog-status"),
   folderCoverFile: $("#folder-cover-file"),
@@ -332,8 +340,13 @@ const state = {
   folderCoverDataUrls: new Map(),
   folderCoverRequests: new Map(),
   folderCoverCollageMode: false,
+  folderCoverCollagePreviewMode: false,
   folderCoverCollageSelection: new Set(),
+  folderCoverCollageTransforms: new Map(),
+  folderCoverCollageImages: [],
+  folderCoverCollageActiveIndex: 0,
   folderCoverCollageBusy: false,
+  pendingFolderCoverCollage: null,
   folderCoverGalleryPlaceholder: null,
   folderCoverCollageActionsPlaceholder: null,
   folderCoverCollageDialogPlaceholder: null,
@@ -4301,6 +4314,9 @@ function getFolderAppearancePayload() {
     coverDriveFileId: selection === "__stored__" ? (editingFolder?.coverDriveFileId || "") : "",
     coverPositionX: state.folderCoverPositionX,
     coverPositionY: state.folderCoverPositionY,
+    coverCollage: state.pendingFolderCoverFile && state.pendingFolderCoverCollage
+      ? state.pendingFolderCoverCollage
+      : (selection === "__stored__" ? (editingFolder?.coverCollage || null) : null),
   };
 }
 
@@ -4332,13 +4348,18 @@ function resetFolderCoverPosition() {
 
 function clearPendingFolderCover() {
   state.folderCoverCollageMode = false;
+  state.folderCoverCollagePreviewMode = false;
   state.folderCoverCollageSelection.clear();
+  state.folderCoverCollageImages = [];
+  state.folderCoverCollageTransforms.clear();
+  if (elements.folderCoverCollageEditGrid) elements.folderCoverCollageEditGrid.replaceChildren();
   updateFolderCoverCollageControls();
   if (state.pendingFolderCoverPreviewUrl) {
     URL.revokeObjectURL(state.pendingFolderCoverPreviewUrl);
     state.pendingFolderCoverPreviewUrl = "";
   }
   state.pendingFolderCoverFile = null;
+  state.pendingFolderCoverCollage = null;
   if (elements.folderCoverFileName) elements.folderCoverFileName.textContent = "";
   if (elements.folderCoverPreviewImage) elements.folderCoverPreviewImage.removeAttribute("src");
   if (elements.folderCoverPreview) elements.folderCoverPreview.hidden = true;
@@ -4377,17 +4398,40 @@ function setFolderCoverGalleryOpen(open) {
 
 function updateFolderCoverCollageControls() {
   const mode = state.folderCoverCollageMode;
+  const preview = state.folderCoverCollagePreviewMode;
+  if (elements.folderCoverCollageDialogTitle) {
+    elements.folderCoverCollageDialogTitle.textContent = preview ? "Acomodá cada fotografía" : "Elegí las fotografías";
+  }
+  if (elements.folderCoverCollageDialogDescription) {
+    elements.folderCoverCollageDialogDescription.textContent = preview
+      ? "Arrastrá cada foto para moverla. Pellizcá con dos dedos para acercar o alejar sin modificar las demás."
+      : "Elegí una carpeta y seleccioná entre 2 y 4 fotos. Después vas a ajustar el encuadre de cada una.";
+  }
   if (elements.folderCoverCollageMode) elements.folderCoverCollageMode.hidden = mode;
   if (elements.folderCoverCollageActions) elements.folderCoverCollageActions.hidden = !mode;
   if (elements.folderCoverCollageCount) {
     const count = state.folderCoverCollageSelection.size;
-    elements.folderCoverCollageCount.textContent = `${count} de 4 fotos seleccionadas`;
+    elements.folderCoverCollageCount.textContent = preview
+      ? "Ajustá cada fotografía a tu gusto"
+      : `${count} de 4 fotos seleccionadas`;
   }
   if (elements.folderCoverCollageCreate) {
+    elements.folderCoverCollageCreate.hidden = preview;
+    elements.folderCoverCollageCreate.textContent = "Vista previa y ajustar";
     elements.folderCoverCollageCreate.disabled = state.folderCoverCollageBusy || state.folderCoverCollageSelection.size < 2 || state.folderCoverCollageSelection.size > 4;
   }
+  if (elements.folderCoverCollageBack) {
+    elements.folderCoverCollageBack.hidden = !preview;
+    elements.folderCoverCollageBack.disabled = state.folderCoverCollageBusy;
+  }
+  if (elements.folderCoverCollageApply) {
+    elements.folderCoverCollageApply.hidden = !preview;
+    elements.folderCoverCollageApply.disabled = state.folderCoverCollageBusy;
+  }
   if (elements.folderCoverCollageCancel) elements.folderCoverCollageCancel.disabled = state.folderCoverCollageBusy;
-  if (elements.folderCoverGalleryList) elements.folderCoverGalleryList.inert = state.folderCoverCollageBusy;
+  if (elements.folderCoverGalleryList) elements.folderCoverGalleryList.inert = state.folderCoverCollageBusy || preview;
+  if (elements.folderCoverCollageEditor) elements.folderCoverCollageEditor.hidden = !preview;
+  if (elements.folderCoverGallery) elements.folderCoverGallery.hidden = preview;
 }
 
 function moveFolderCoverCollageNodesIntoDialog() {
@@ -4449,8 +4493,12 @@ function closeFolderCoverCollageDialog({ keepGalleryOpen = true } = {}) {
   if (elements.folderCoverCollageDialog?.open) elements.folderCoverCollageDialog.close();
   restoreFolderCoverCollageNodes();
   state.folderCoverCollageMode = false;
+  state.folderCoverCollagePreviewMode = false;
   state.folderCoverCollageBusy = false;
   state.folderCoverCollageSelection.clear();
+  state.folderCoverCollageImages = [];
+  state.folderCoverCollageTransforms.clear();
+  if (elements.folderCoverCollageEditGrid) elements.folderCoverCollageEditGrid.replaceChildren();
   if (elements.folderCoverCollageDialogStatus) {
     elements.folderCoverCollageDialogStatus.hidden = true;
     elements.folderCoverCollageDialogStatus.textContent = "";
@@ -4468,17 +4516,36 @@ function startFolderCoverCollageMode() {
   }
   if (elements.folderCoverGallery?.hidden) setFolderCoverGalleryOpen(true);
 
-  // El diálogo se abre incluso si todavía no hay una carpeta elegida:
-  // el usuario puede seleccionar la carpeta desde el propio modo enfocado.
   state.folderCoverCollageMode = true;
+  state.folderCoverCollagePreviewMode = false;
   state.folderCoverCollageBusy = false;
   state.folderCoverCollageSelection.clear();
+  state.folderCoverCollageTransforms.clear();
+
+  // Si la carpeta ya tiene un collage creado con encuadres editables,
+  // recuperar sus fotografías y posiciones para poder modificarlo.
+  const currentFolder = state.folders.find((folder) => folder.id === state.editingFolderId);
+  const savedLayout = state.pendingFolderCoverCollage || currentFolder?.coverCollage || null;
+  if (Array.isArray(savedLayout?.items)) {
+    let sourceFolderId = null;
+    savedLayout.items.forEach((item) => {
+      const memory = state.memories.find((entry) => entry.id === item.memoryId && entry.mediaType === "image");
+      if (!memory || state.folderCoverCollageSelection.size >= 4) return;
+      state.folderCoverCollageSelection.add(memory.id);
+      state.folderCoverCollageTransforms.set(memory.id, normalizeFolderCollageTransform(item));
+      if (sourceFolderId === null) sourceFolderId = memory.folderId || "__unassigned__";
+    });
+    if (sourceFolderId && elements.folderCoverFolder) {
+      elements.folderCoverFolder.value = sourceFolderId;
+    }
+  }
+
   updateFolderCoverCollageControls();
   renderFolderCoverGallery();
   if (elements.folderCoverGalleryEmpty) {
     elements.folderCoverGalleryEmpty.hidden = false;
     elements.folderCoverGalleryEmpty.textContent = elements.folderCoverFolder?.value
-      ? "Elegí entre 2 y 4 fotografías para crear la portada."
+      ? "Elegí entre 2 y 4 fotografías. Después vas a poder ajustar cada encuadre por separado."
       : "Primero elegí una carpeta; después vas a poder seleccionar entre 2 y 4 fotografías.";
   }
 
@@ -4531,12 +4598,73 @@ function loadImageForCollage(url) {
   });
 }
 
-function drawCollageImage(context, image, cell) {
-  const scale = Math.max(cell.width / image.naturalWidth, cell.height / image.naturalHeight);
+// Para editar encuadres con zoom se prefiere la versión optimizada o el original,
+// no la miniatura pequeña que utiliza la galería para cargar rápido.
+async function ensureFolderCollageEditorImage(memory) {
+  if (!memory?.driveFileId) throw new Error("No encontramos el archivo original de esta fotografía.");
+  if (memory.optimizedUrl) return memory.optimizedUrl;
+
+  if (memory.optimizedDriveFileId) {
+    const cachedOptimizedUrl = await getCachedImageObjectUrl(getOptimizedCacheKey(memory));
+    if (cachedOptimizedUrl) {
+      memory.optimizedUrl = cachedOptimizedUrl;
+      return cachedOptimizedUrl;
+    }
+
+    try {
+      const result = await callDriveBridge("get-optimized-media", { fileId: memory.driveFileId });
+      if (result?.dataUrl) {
+        const optimizedBlob = await dataUrlToBlob(result.dataUrl);
+        const optimizedUrl = await cacheImageBlobAndGetUrl(getOptimizedCacheKey(memory), optimizedBlob);
+        if (optimizedUrl) {
+          memory.optimizedUrl = optimizedUrl;
+          return optimizedUrl;
+        }
+      }
+    } catch (error) {
+      console.warn("No se pudo recuperar la versión optimizada para el collage; se intentará con el original.", error);
+    }
+  }
+
+  const existingOriginalUrl = memory.originalUrl || memory.fileUrl || "";
+  if (existingOriginalUrl) return existingOriginalUrl;
+
+  const originalBlob = await getOriginalBlobForMemory(memory);
+  if (!(originalBlob instanceof Blob) || originalBlob.size <= 0) {
+    throw new Error(`No pudimos recuperar la fotografía original «${memory.fileName || "sin nombre"}».`);
+  }
+  const originalUrl = originalBlob.size <= MAX_OPTIMIZED_IMAGE_BYTES
+    ? await cacheImageBlobAndGetUrl(`original:${memory.driveFileId}`, originalBlob)
+    : registerObjectUrl(originalBlob);
+  if (!originalUrl) throw new Error("No pudimos preparar una versión de buena calidad para el collage.");
+  memory.originalUrl = originalUrl;
+
+  if (!memory.optimizedDriveFileId) {
+    void ensureOptimizedCopyForLegacyMemory(memory, originalBlob);
+  }
+  return originalUrl;
+}
+
+function normalizeFolderCollageTransform(value = {}) {
+  const zoom = Number(value.zoom);
+  const offsetX = Number(value.offsetX);
+  const offsetY = Number(value.offsetY);
+  return {
+    zoom: Number.isFinite(zoom) ? Math.max(1, Math.min(4, zoom)) : 1,
+    offsetX: Number.isFinite(offsetX) ? Math.max(0, Math.min(1, offsetX)) : 0.5,
+    offsetY: Number.isFinite(offsetY) ? Math.max(0, Math.min(1, offsetY)) : 0.5,
+  };
+}
+
+function drawCollageImage(context, image, cell, transform = {}) {
+  const crop = normalizeFolderCollageTransform(transform);
+  const scale = Math.max(cell.width / image.naturalWidth, cell.height / image.naturalHeight) * crop.zoom;
   const width = image.naturalWidth * scale;
   const height = image.naturalHeight * scale;
-  const x = cell.x + (cell.width - width) / 2;
-  const y = cell.y + (cell.height - height) / 2;
+  const extraX = Math.max(0, width - cell.width);
+  const extraY = Math.max(0, height - cell.height);
+  const x = cell.x - extraX * crop.offsetX;
+  const y = cell.y - extraY * crop.offsetY;
   context.save();
   context.beginPath();
   context.rect(cell.x, cell.y, cell.width, cell.height);
@@ -4573,6 +4701,249 @@ function getFolderCollageCells(count, width, height, gap = 10) {
   ];
 }
 
+function getFolderCollagePreviewCells(count) {
+  return getFolderCollageCells(count, 1200, 800, 12);
+}
+
+function getFolderCollageItem(index) {
+  return state.folderCoverCollageImages[index] || null;
+}
+
+function getFolderCollageTransform(memoryId) {
+  if (!state.folderCoverCollageTransforms.has(memoryId)) {
+    state.folderCoverCollageTransforms.set(memoryId, normalizeFolderCollageTransform());
+  }
+  return state.folderCoverCollageTransforms.get(memoryId);
+}
+
+function getFolderCollageCellMetrics(index, zoomOverride = null) {
+  const item = getFolderCollageItem(index);
+  const cell = elements.folderCoverCollageEditGrid?.querySelector(`[data-collage-index="${index}"]`);
+  if (!item?.image || !cell) return null;
+  const rect = cell.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const transform = getFolderCollageTransform(item.memory.id);
+  const zoom = zoomOverride === null ? transform.zoom : zoomOverride;
+  const baseScale = Math.max(rect.width / item.image.naturalWidth, rect.height / item.image.naturalHeight);
+  const scale = baseScale * zoom;
+  const width = item.image.naturalWidth * scale;
+  const height = item.image.naturalHeight * scale;
+  return {
+    rect,
+    width,
+    height,
+    extraX: Math.max(0, width - rect.width),
+    extraY: Math.max(0, height - rect.height),
+  };
+}
+
+function renderFolderCollageEditorCell(index) {
+  const item = getFolderCollageItem(index);
+  const cell = elements.folderCoverCollageEditGrid?.querySelector(`[data-collage-index="${index}"]`);
+  if (!item?.image || !cell) return;
+  const metrics = getFolderCollageCellMetrics(index);
+  if (!metrics) return;
+  const transform = getFolderCollageTransform(item.memory.id);
+  const image = cell.querySelector("img");
+  if (!image) return;
+  image.style.width = `${metrics.width}px`;
+  image.style.height = `${metrics.height}px`;
+  image.style.left = `${-metrics.extraX * transform.offsetX}px`;
+  image.style.top = `${-metrics.extraY * transform.offsetY}px`;
+  cell.classList.toggle("is-active", state.folderCoverCollageActiveIndex === index);
+  cell.setAttribute("aria-pressed", String(state.folderCoverCollageActiveIndex === index));
+}
+
+function renderFolderCollageEditorCells() {
+  state.folderCoverCollageImages.forEach((_, index) => renderFolderCollageEditorCell(index));
+  const item = getFolderCollageItem(state.folderCoverCollageActiveIndex);
+  if (elements.folderCoverCollageActiveLabel && item) {
+    const name = item.memory.fileName || item.memory.description || `Fotografía ${state.folderCoverCollageActiveIndex + 1}`;
+    elements.folderCoverCollageActiveLabel.textContent = `Foto ${state.folderCoverCollageActiveIndex + 1} de ${state.folderCoverCollageImages.length}: ${name}`;
+  }
+}
+
+function setActiveFolderCollageCell(index) {
+  if (index < 0 || index >= state.folderCoverCollageImages.length) return;
+  state.folderCoverCollageActiveIndex = index;
+  renderFolderCollageEditorCells();
+}
+
+function getFolderCollageAnchor(index, clientX, clientY) {
+  const item = getFolderCollageItem(index);
+  const metrics = getFolderCollageCellMetrics(index);
+  if (!item || !metrics) return { x: 0.5, y: 0.5 };
+  const transform = getFolderCollageTransform(item.memory.id);
+  const imageLeft = metrics.rect.left - metrics.extraX * transform.offsetX;
+  const imageTop = metrics.rect.top - metrics.extraY * transform.offsetY;
+  return {
+    x: Math.max(0, Math.min(1, (clientX - imageLeft) / metrics.width)),
+    y: Math.max(0, Math.min(1, (clientY - imageTop) / metrics.height)),
+  };
+}
+
+function applyFolderCollageZoomAt(index, zoom, anchor, clientX, clientY) {
+  const item = getFolderCollageItem(index);
+  if (!item) return;
+  const nextZoom = Math.max(1, Math.min(4, Number(zoom) || 1));
+  const metrics = getFolderCollageCellMetrics(index, nextZoom);
+  if (!metrics) return;
+  const transform = getFolderCollageTransform(item.memory.id);
+  transform.zoom = nextZoom;
+  transform.offsetX = metrics.extraX > 0
+    ? Math.max(0, Math.min(1, (anchor.x * metrics.width - (clientX - metrics.rect.left)) / metrics.extraX))
+    : 0.5;
+  transform.offsetY = metrics.extraY > 0
+    ? Math.max(0, Math.min(1, (anchor.y * metrics.height - (clientY - metrics.rect.top)) / metrics.extraY))
+    : 0.5;
+  renderFolderCollageEditorCell(index);
+}
+
+function resetFolderCollageTransform(index) {
+  const item = getFolderCollageItem(index);
+  if (!item) return;
+  state.folderCoverCollageTransforms.set(item.memory.id, normalizeFolderCollageTransform());
+  setActiveFolderCollageCell(index);
+}
+
+function handleFolderCollageCellPointerDown(event, index, cell) {
+  if (state.folderCoverCollageBusy || !state.folderCoverCollagePreviewMode) return;
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  event.preventDefault();
+  setActiveFolderCollageCell(index);
+  try { cell.setPointerCapture(event.pointerId); } catch (_) { /* captura opcional */ }
+
+  const pointers = cell._collagePointers || (cell._collagePointers = new Map());
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (pointers.size >= 2) {
+    const firstTwo = [...pointers.entries()].slice(0, 2);
+    const a = firstTwo[0][1];
+    const b = firstTwo[1][1];
+    const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const item = getFolderCollageItem(index);
+    const transform = getFolderCollageTransform(item.memory.id);
+    cell._collageGesture = {
+      type: "pinch",
+      pointerIds: firstTwo.map(([id]) => id),
+      startDistance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+      startZoom: transform.zoom,
+      anchor: getFolderCollageAnchor(index, midpoint.x, midpoint.y),
+    };
+  } else {
+    cell._collageGesture = { type: "pan", pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
+  }
+
+}
+
+function handleFolderCollageCellPointerMove(event, index, cell) {
+  const pointers = cell._collagePointers;
+  const gesture = cell._collageGesture;
+  if (!pointers?.has(event.pointerId) || !gesture) return;
+  event.preventDefault();
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (gesture.type === "pinch" && gesture.pointerIds.every((id) => pointers.has(id))) {
+    const a = pointers.get(gesture.pointerIds[0]);
+    const b = pointers.get(gesture.pointerIds[1]);
+    const distance = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+    const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const nextZoom = gesture.startZoom * (distance / gesture.startDistance);
+    applyFolderCollageZoomAt(index, nextZoom, gesture.anchor, midpoint.x, midpoint.y);
+    return;
+  }
+
+  if (gesture.type === "pan" && gesture.pointerId === event.pointerId) {
+    const item = getFolderCollageItem(index);
+    const metrics = getFolderCollageCellMetrics(index);
+    if (!item || !metrics) return;
+    const transform = getFolderCollageTransform(item.memory.id);
+    const deltaX = event.clientX - gesture.lastX;
+    const deltaY = event.clientY - gesture.lastY;
+    if (metrics.extraX > 0) transform.offsetX = Math.max(0, Math.min(1, transform.offsetX - deltaX / metrics.extraX));
+    if (metrics.extraY > 0) transform.offsetY = Math.max(0, Math.min(1, transform.offsetY - deltaY / metrics.extraY));
+    gesture.lastX = event.clientX;
+    gesture.lastY = event.clientY;
+    renderFolderCollageEditorCell(index);
+  }
+}
+
+function handleFolderCollageCellPointerEnd(event, index, cell) {
+  const pointers = cell._collagePointers;
+  if (!pointers?.has(event.pointerId)) return;
+  pointers.delete(event.pointerId);
+  if (pointers.size === 1) {
+    const [pointerId, point] = [...pointers.entries()][0];
+    cell._collageGesture = { type: "pan", pointerId, lastX: point.x, lastY: point.y };
+  } else if (!pointers.size) {
+    cell._collageGesture = null;
+  }
+}
+
+function renderFolderCoverCollageEditor() {
+  const grid = elements.folderCoverCollageEditGrid;
+  if (!grid) return;
+  grid.replaceChildren();
+  const count = state.folderCoverCollageImages.length;
+  grid.dataset.count = String(count);
+  state.folderCoverCollageActiveIndex = Math.min(state.folderCoverCollageActiveIndex, Math.max(0, count - 1));
+
+  state.folderCoverCollageImages.forEach((item, index) => {
+    const cell = makeElement("div", "folder-cover-collage-edit-cell");
+    cell.dataset.collageIndex = String(index);
+    cell.tabIndex = 0;
+    cell.setAttribute("role", "button");
+    cell.setAttribute("aria-label", `Ajustar fotografía ${index + 1}: ${item.memory.fileName || "sin nombre"}. Arrastrá para mover y pellizcá para acercar.`);
+    const image = document.createElement("img");
+    image.src = item.previewUrl;
+    image.alt = item.memory.fileName || `Fotografía ${index + 1}`;
+    image.draggable = false;
+    image.decoding = "async";
+    cell.append(image);
+    cell.addEventListener("pointerdown", (event) => handleFolderCollageCellPointerDown(event, index, cell));
+    cell.addEventListener("pointermove", (event) => handleFolderCollageCellPointerMove(event, index, cell));
+    cell.addEventListener("pointerup", (event) => handleFolderCollageCellPointerEnd(event, index, cell));
+    cell.addEventListener("pointercancel", (event) => handleFolderCollageCellPointerEnd(event, index, cell));
+    cell.addEventListener("lostpointercapture", (event) => handleFolderCollageCellPointerEnd(event, index, cell));
+    cell.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      setActiveFolderCollageCell(index);
+      const itemAtCell = getFolderCollageItem(index);
+      if (!itemAtCell) return;
+      const transform = getFolderCollageTransform(itemAtCell.memory.id);
+      const anchor = getFolderCollageAnchor(index, event.clientX, event.clientY);
+      const factor = Math.exp(-Math.max(-500, Math.min(500, event.deltaY)) * 0.0015);
+      applyFolderCollageZoomAt(index, transform.zoom * factor, anchor, event.clientX, event.clientY);
+    }, { passive: false });
+    cell.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      resetFolderCollageTransform(index);
+    });
+    cell.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        setActiveFolderCollageCell(index);
+      }
+    });
+    grid.append(cell);
+  });
+
+  window.requestAnimationFrame(() => renderFolderCollageEditorCells());
+}
+
+function backFolderCoverCollageToSelection() {
+  if (!state.folderCoverCollagePreviewMode || state.folderCoverCollageBusy) return;
+  state.folderCoverCollagePreviewMode = false;
+  if (elements.folderCoverCollageEditor) elements.folderCoverCollageEditor.hidden = true;
+  if (elements.folderCoverGallery) elements.folderCoverGallery.hidden = false;
+  if (elements.folderCoverCollageDialogStatus) {
+    elements.folderCoverCollageDialogStatus.hidden = true;
+    elements.folderCoverCollageDialogStatus.textContent = "";
+  }
+  updateFolderCoverCollageControls();
+  renderFolderCoverGallery();
+}
+
 async function createFolderCoverCollage() {
   const ids = [...state.folderCoverCollageSelection];
   if (ids.length < 2 || ids.length > 4 || state.isSavingFolder || state.folderCoverCollageBusy) return;
@@ -4587,7 +4958,7 @@ async function createFolderCoverCollage() {
 
   state.folderCoverCollageBusy = true;
   if (elements.folderCoverCollageDialogStatus) {
-    elements.folderCoverCollageDialogStatus.textContent = "Armando una portada con nuestros momentos…";
+    elements.folderCoverCollageDialogStatus.textContent = "Preparando las fotografías para que puedas acomodarlas…";
     elements.folderCoverCollageDialogStatus.hidden = false;
   }
   elements.folderCoverCollageDialog?.classList.add("is-processing");
@@ -4595,46 +4966,31 @@ async function createFolderCoverCollage() {
 
   try {
     const images = [];
-    for (const memory of selected) {
-      const previewUrl = await ensurePhotoViewerPreview(memory);
+    for (let index = 0; index < selected.length; index += 1) {
+      const memory = selected[index];
+      if (elements.folderCoverCollageDialogStatus) {
+        elements.folderCoverCollageDialogStatus.textContent = `Preparando la foto ${index + 1} de ${selected.length} en buena calidad…`;
+      }
+      const previewUrl = await ensureFolderCollageEditorImage(memory);
       if (!previewUrl) throw new Error(`No pudimos preparar «${memory.fileName || "una fotografía"}».`);
-      images.push(await loadImageForCollage(previewUrl));
+      images.push({ memory, previewUrl, image: await loadImageForCollage(previewUrl) });
+      if (!state.folderCoverCollageTransforms.has(memory.id)) {
+        state.folderCoverCollageTransforms.set(memory.id, normalizeFolderCollageTransform());
+      }
     }
 
-    const canvas = document.createElement("canvas");
-    canvas.width = 1200;
-    canvas.height = 800;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("El navegador no pudo preparar el collage.");
-    context.fillStyle = "#f7f5f0";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    const cells = getFolderCollageCells(images.length, canvas.width, canvas.height, 12);
-    images.forEach((image, index) => drawCollageImage(context, image, cells[index]));
-
-    let blob = await canvasToBlob(canvas, "image/webp", 0.9);
-    let extension = "webp";
-    if (blob.size > MAX_FOLDER_COVER_BYTES || !blob.type.includes("webp")) {
-      blob = await canvasToBlob(canvas, "image/jpeg", 0.82);
-      extension = "jpg";
+    state.folderCoverCollageImages = images;
+    state.folderCoverCollagePreviewMode = true;
+    if (elements.folderCoverGallery) elements.folderCoverGallery.hidden = true;
+    if (elements.folderCoverCollageEditor) elements.folderCoverCollageEditor.hidden = false;
+    if (elements.folderCoverCollageDialogStatus) {
+      elements.folderCoverCollageDialogStatus.hidden = true;
+      elements.folderCoverCollageDialogStatus.textContent = "";
     }
-    if (blob.size > MAX_FOLDER_COVER_BYTES) throw new Error("El collage quedó demasiado pesado. Elegí otras fotografías e intentá nuevamente.");
-
-    closeFolderCoverCollageDialog({ keepGalleryOpen: false });
-    clearPendingFolderCover();
-    const fileName = `collage-recuerdos-${Date.now()}.${extension}`;
-    state.pendingFolderCoverFile = new File([blob], fileName, { type: blob.type || "image/jpeg", lastModified: Date.now() });
-    state.pendingFolderCoverPreviewUrl = URL.createObjectURL(blob);
-    if (elements.folderCoverMemory) elements.folderCoverMemory.value = "__device__";
-    state.lastFolderCoverSelection = "__device__";
-    updateFolderIconControl();
-    setFolderCoverGalleryOpen(false);
-    showFolderCoverPreview(state.pendingFolderCoverPreviewUrl, `Collage de ${selected.length} fotografías`);
-    if (elements.folderCoverFileName) elements.folderCoverFileName.textContent = `Collage de ${selected.length} fotografías`;
-    setFolderCoverPosition(50, 50);
-    setMessage(elements.folderFormMessage, "¡Collage listo! Para aplicarlo, presioná «Guardar personalización».", "success");
-    showFavoriteToast("¡Collage listo! ♥ Falta guardar la personalización para aplicarlo.");
+    renderFolderCoverCollageEditor();
+    updateFolderCoverCollageControls();
   } catch (error) {
-    console.error("No se pudo crear el collage de portada:", error);
+    console.error("No se pudo preparar la vista previa del collage:", error);
     const friendlyMessage = getFriendlyErrorMessage(error, { action: "create-folder-collage" });
     if (elements.folderCoverCollageDialogStatus) {
       elements.folderCoverCollageDialogStatus.textContent = friendlyMessage;
@@ -4645,6 +5001,77 @@ async function createFolderCoverCollage() {
     state.folderCoverCollageBusy = false;
     elements.folderCoverCollageDialog?.classList.remove("is-processing");
     if (elements.folderCoverGalleryList) elements.folderCoverGalleryList.inert = false;
+    updateFolderCoverCollageControls();
+  }
+}
+
+async function applyFolderCoverCollage() {
+  if (!state.folderCoverCollagePreviewMode || state.folderCoverCollageBusy) return;
+  const images = state.folderCoverCollageImages;
+  if (images.length < 2 || images.length > 4) return;
+  state.folderCoverCollageBusy = true;
+  if (elements.folderCoverCollageDialogStatus) {
+    elements.folderCoverCollageDialogStatus.textContent = "Guardando los encuadres de nuestros momentos…";
+    elements.folderCoverCollageDialogStatus.hidden = false;
+  }
+  elements.folderCoverCollageDialog?.classList.add("is-processing");
+  updateFolderCoverCollageControls();
+
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 800;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("El navegador no pudo preparar el collage.");
+    context.fillStyle = "#f7f5f0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const cells = getFolderCollageCells(images.length, canvas.width, canvas.height, 12);
+    images.forEach((item, index) => {
+      drawCollageImage(context, item.image, cells[index], getFolderCollageTransform(item.memory.id));
+    });
+
+    let blob = await canvasToBlob(canvas, "image/webp", 0.9);
+    let extension = "webp";
+    if (blob.size > MAX_FOLDER_COVER_BYTES || !blob.type.includes("webp")) {
+      blob = await canvasToBlob(canvas, "image/jpeg", 0.82);
+      extension = "jpg";
+    }
+    if (blob.size > MAX_FOLDER_COVER_BYTES) throw new Error("El collage quedó demasiado pesado. Elegí otras fotografías e intentá nuevamente.");
+
+    const collageLayout = {
+      version: 1,
+      items: images.map((item) => ({
+        memoryId: item.memory.id,
+        ...normalizeFolderCollageTransform(getFolderCollageTransform(item.memory.id)),
+      })),
+    };
+
+    closeFolderCoverCollageDialog({ keepGalleryOpen: false });
+    clearPendingFolderCover();
+    const fileName = `collage-recuerdos-${Date.now()}.${extension}`;
+    state.pendingFolderCoverFile = new File([blob], fileName, { type: blob.type || "image/jpeg", lastModified: Date.now() });
+    state.pendingFolderCoverCollage = collageLayout;
+    state.pendingFolderCoverPreviewUrl = URL.createObjectURL(blob);
+    if (elements.folderCoverMemory) elements.folderCoverMemory.value = "__device__";
+    state.lastFolderCoverSelection = "__device__";
+    updateFolderIconControl();
+    setFolderCoverGalleryOpen(false);
+    showFolderCoverPreview(state.pendingFolderCoverPreviewUrl, `Collage de ${images.length} fotografías`);
+    if (elements.folderCoverFileName) elements.folderCoverFileName.textContent = `Collage de ${images.length} fotografías`;
+    setFolderCoverPosition(50, 50);
+    setMessage(elements.folderFormMessage, "¡Collage listo! Para aplicarlo, presioná «Guardar personalización».", "success");
+    showFavoriteToast("¡Collage listo! ♥ Falta guardar la personalización para aplicarlo.");
+  } catch (error) {
+    console.error("No se pudo aplicar el collage de portada:", error);
+    const friendlyMessage = getFriendlyErrorMessage(error, { action: "create-folder-collage" });
+    if (elements.folderCoverCollageDialogStatus) {
+      elements.folderCoverCollageDialogStatus.textContent = friendlyMessage;
+      elements.folderCoverCollageDialogStatus.hidden = false;
+    }
+    showFavoriteToast(friendlyMessage, true);
+  } finally {
+    state.folderCoverCollageBusy = false;
+    elements.folderCoverCollageDialog?.classList.remove("is-processing");
     updateFolderCoverCollageControls();
   }
 }
@@ -5124,6 +5551,7 @@ async function createFolder(event) {
         coverDriveFileId: folder.coverDriveFileId || "",
         coverPositionX: Number(folder.coverPositionX ?? appearance.coverPositionX ?? 50),
         coverPositionY: Number(folder.coverPositionY ?? appearance.coverPositionY ?? 50),
+        coverCollage: folder.coverCollage || appearance.coverCollage || null,
       });
       savedFolderId = folder.id;
       state.folderCoverDataUrls.delete(folder.id);
@@ -5228,9 +5656,8 @@ elements.folderCoverGalleryToggle?.addEventListener("click", () => {
   setFolderCoverGalleryOpen(open);
 });
 elements.folderCoverFolder?.addEventListener("change", () => {
-  // Si el selector está dentro del diálogo modal, cambiar de carpeta mantiene
-  // el modo collage activo y limpia únicamente la selección anterior.
-  state.folderCoverCollageSelection.clear();
+  // La selección se conserva aunque se cambie de carpeta: así se pueden
+  // combinar fotografías de distintas carpetas y volver a ver las marcadas.
   updateFolderCoverCollageControls();
   renderFolderCoverGallery();
 });
@@ -5246,6 +5673,13 @@ elements.folderCoverCollageDialog?.addEventListener("click", (event) => {
 elements.folderCoverCollageMode?.addEventListener("click", startFolderCoverCollageMode);
 elements.folderCoverCollageCancel?.addEventListener("click", cancelFolderCoverCollageMode);
 elements.folderCoverCollageCreate?.addEventListener("click", () => { void createFolderCoverCollage(); });
+elements.folderCoverCollageBack?.addEventListener("click", backFolderCoverCollageToSelection);
+elements.folderCoverCollageApply?.addEventListener("click", () => { void applyFolderCoverCollage(); });
+elements.folderCoverCollageResetActive?.addEventListener("click", () => resetFolderCollageTransform(state.folderCoverCollageActiveIndex));
+window.addEventListener("resize", () => {
+  if (state.folderCoverCollagePreviewMode) renderFolderCollageEditorCells();
+});
+
 
 elements.folderCoverFile?.addEventListener("change", () => {
   const file = elements.folderCoverFile.files?.[0];
@@ -8539,7 +8973,13 @@ async function deleteSelectedMemories() {
         await callDriveBridge("delete-memory", { id: memory.id });
         revokeObjectUrl(memory.fileUrl);
         state.memories = state.memories.filter((item) => item.id !== memory.id);
-        state.folders = state.folders.map((folder) => folder.coverMemoryId === memory.id ? { ...folder, coverMemoryId: "" } : folder);
+        state.folders = state.folders.map((folder) => {
+          const usesAsCover = folder.coverMemoryId === memory.id;
+          const usesInCollage = folder.coverCollage?.items?.some((item) => item.memoryId === memory.id);
+          return usesAsCover || usesInCollage
+            ? { ...folder, ...(usesAsCover ? { coverMemoryId: "" } : {}), ...(usesInCollage ? { coverCollage: null } : {}) }
+            : folder;
+        });
         state.selectedMemoryIds.delete(memory.id);
       } catch (error) {
         failed.push(`${memory.fileName || memory.id}: ${getFriendlyErrorMessage(error)}`);
@@ -8857,7 +9297,13 @@ async function deleteMemory(id) {
 
     state.memories = state.memories.filter((item) => item.id !== id);
     state.selectedMemoryIds.delete(id);
-    state.folders = state.folders.map((folder) => folder.coverMemoryId === id ? { ...folder, coverMemoryId: "" } : folder);
+    state.folders = state.folders.map((folder) => {
+      const usesAsCover = folder.coverMemoryId === id;
+      const usesInCollage = folder.coverCollage?.items?.some((item) => item.memoryId === id);
+      return usesAsCover || usesInCollage
+        ? { ...folder, ...(usesAsCover ? { coverMemoryId: "" } : {}), ...(usesInCollage ? { coverCollage: null } : {}) }
+        : folder;
+    });
 
     renderFolders();
 

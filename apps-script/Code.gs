@@ -101,7 +101,8 @@ function apiGetData(idToken) {
         coverMemoryId: String(folder.coverMemoryId || ""),
         coverDriveFileId: String(folder.coverDriveFileId || ""),
         coverPositionX: normalizarPosicionPortada_(folder.coverPositionX, 50),
-        coverPositionY: normalizarPosicionPortada_(folder.coverPositionY, 50)
+        coverPositionY: normalizarPosicionPortada_(folder.coverPositionY, 50),
+        coverCollage: normalizarCollageCarpeta_(datos, folder.coverCollage, null)
       };
     }),
     memories: datos.memories.map(function (recuerdo) {
@@ -144,6 +145,43 @@ function normalizarPosicionPortada_(valor, valorPredeterminado) {
   return Math.max(0, Math.min(100, numero));
 }
 
+function normalizarCollageCarpeta_(datos, valor, carpetaExistente) {
+  if (valor === undefined) {
+    valor = carpetaExistente && carpetaExistente.coverCollage !== undefined
+      ? carpetaExistente.coverCollage
+      : null;
+  }
+  if (valor === null || valor === "") return null;
+  if (!valor || typeof valor !== "object" || Array.isArray(valor) || Number(valor.version || 1) !== 1) {
+    throw new Error("La información del collage no tiene un formato válido.");
+  }
+  if (!Array.isArray(valor.items) || valor.items.length < 2 || valor.items.length > 4) {
+    throw new Error("El collage debe contener entre dos y cuatro fotografías.");
+  }
+
+  const vistos = {};
+  const items = valor.items.map(function (item) {
+    const memoryId = String(item && item.memoryId || "").trim();
+    if (!memoryId || vistos[memoryId]) throw new Error("El collage contiene fotografías repetidas o inválidas.");
+    vistos[memoryId] = true;
+    const memory = datos.memories.find(function (recuerdo) { return recuerdo.id === memoryId; });
+    if (!memory || (memory.mediaType || "") !== "image" || !memory.driveFileId) {
+      throw new Error("Una de las fotografías del collage ya no está disponible.");
+    }
+    const zoom = Number(item.zoom);
+    const offsetX = Number(item.offsetX);
+    const offsetY = Number(item.offsetY);
+    if (!Number.isFinite(zoom) || zoom < 1 || zoom > 4 ||
+        !Number.isFinite(offsetX) || offsetX < 0 || offsetX > 1 ||
+        !Number.isFinite(offsetY) || offsetY < 0 || offsetY > 1) {
+      throw new Error("Uno de los encuadres del collage no es válido.");
+    }
+    return { memoryId: memoryId, zoom: zoom, offsetX: offsetX, offsetY: offsetY };
+  });
+
+  return { version: 1, items: items };
+}
+
 function normalizarAparienciaCarpeta_(datos, entrada, carpetaExistente) {
   entrada = entrada || {};
   const icon = String(entrada.icon || "🖼️").trim().slice(0, 16) || "🖼️";
@@ -170,6 +208,14 @@ function normalizarAparienciaCarpeta_(datos, entrada, carpetaExistente) {
     throw new Error("La portada debe ser una fotografía guardada o una fotografía del dispositivo, no ambas.");
   }
 
+  const coverCollage = normalizarCollageCarpeta_(datos, entrada.coverCollage, carpetaExistente);
+  if (coverCollage && coverMemoryId) {
+    throw new Error("Una portada no puede ser una fotografía individual y un collage al mismo tiempo.");
+  }
+  if (coverCollage && !coverDriveFileId && !entrada.coverFile) {
+    throw new Error("No se encontró la imagen de portada correspondiente al collage.");
+  }
+
   if (coverMemoryId) {
     const portada = datos.memories.find(function (recuerdo) { return recuerdo.id === coverMemoryId; });
     if (!portada || (portada.mediaType || "") !== "image" || !portada.driveFileId) {
@@ -193,7 +239,8 @@ function normalizarAparienciaCarpeta_(datos, entrada, carpetaExistente) {
     coverMemoryId: coverMemoryId,
     coverDriveFileId: coverDriveFileId,
     coverPositionX: coverPositionX,
-    coverPositionY: coverPositionY
+    coverPositionY: coverPositionY,
+    coverCollage: coverCollage
   };
 }
 
@@ -252,7 +299,8 @@ function apiSaveFolder(idToken, entrada) {
         coverMemoryId: apariencia.coverMemoryId,
         coverDriveFileId: archivoPortada ? archivoPortada.getId() : "",
         coverPositionX: apariencia.coverPositionX,
-        coverPositionY: apariencia.coverPositionY
+        coverPositionY: apariencia.coverPositionY,
+        coverCollage: apariencia.coverCollage
       };
       datos.folders.push(folder);
       try {
@@ -303,6 +351,7 @@ function apiUpdateFolder(idToken, entrada) {
         : apariencia.coverDriveFileId;
       folder.coverPositionX = apariencia.coverPositionX;
       folder.coverPositionY = apariencia.coverPositionY;
+      folder.coverCollage = apariencia.coverCollage;
       folder.updatedAt = new Date().toISOString();
       try {
         escribirDatos_(datos);
@@ -323,7 +372,8 @@ function apiUpdateFolder(idToken, entrada) {
         coverMemoryId: folder.coverMemoryId,
         coverDriveFileId: folder.coverDriveFileId,
         coverPositionX: folder.coverPositionX,
-        coverPositionY: folder.coverPositionY
+        coverPositionY: folder.coverPositionY,
+        coverCollage: folder.coverCollage || null
       };
     } catch (error) {
       if (archivoPortadaNuevo) {
@@ -1093,6 +1143,10 @@ function apiDeleteMemory(idToken, id) {
     datos.memories.splice(index, 1);
     datos.folders.forEach(function (folder) {
       if (folder.coverMemoryId === id) folder.coverMemoryId = "";
+      if (folder.coverCollage && Array.isArray(folder.coverCollage.items) &&
+          folder.coverCollage.items.some(function (item) { return item && item.memoryId === id; })) {
+        folder.coverCollage = null;
+      }
     });
     escribirDatos_(datos);
     if (recuerdo.driveFileId) enviarArchivoAlaPapeleraSiEsNuestro_(recuerdo.driveFileId);

@@ -1,0 +1,10 @@
+2026-12-26
+Collage con encuadre individual y selección persistente.
+- Arrastrar por separado cada foto del collage.
+- Pellizcar para zoom independiente en cada cuadrante.
+- Control para centrar el cuadrante activo.
+- Volver al selector sin perder selección ni encuadres.
+- Persistir IDs de fotos y parámetros de encuadre para poder editar posteriormente collages nuevos.
+- Priorizar versiones optimizadas/originales al preparar cada foto del editor, usando miniaturas solo como apoyo de la galería.
+Base: recuerdos-collage-scroll-movil-y-botones-alineados.zip
+Candidata pendiente de confirmación del usuario.
